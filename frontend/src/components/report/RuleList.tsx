@@ -143,14 +143,14 @@ function IssueCard({ rule, report }: { rule: RuleResult; report: AuditReport }) 
           {actions.map((text) => <p key={text} className="mt-1 text-sm leading-relaxed text-ink">{text}</p>)}
           <p className="mt-3 text-xs text-mute">可以直接复制发出去的问法</p>
           <p ref={(node) => { copy.targets.current.set(copyKey, node); }} className="mt-1 rounded-sm border border-line bg-surface px-3 py-2 text-sm leading-relaxed text-ink-soft">“{ask}”</p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div data-report-pdf-exclude className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
             <button type="button" onClick={() => void copy.copyText(copyKey, ask)} className="inline-flex min-h-11 items-center text-sm text-blue underline underline-offset-2">
               {copy.states[copyKey] === 'copied' ? '已复制' : copy.states[copyKey] === 'manual' ? '再试一次复制' : '复制这条建议'}
             </button>
             <span className="text-xs text-line-strong">·</span>
             <span className="text-xs text-mute">依据见下方「材料摘录与依据」</span>
           </div>
-          {copy.states[copyKey] === 'manual' ? <p className="mt-1 text-xs text-amber" role="status">自动复制失败，文字已选中，请手动复制。</p> : null}
+          {copy.states[copyKey] === 'manual' ? <p data-report-pdf-exclude className="mt-1 text-xs text-amber" role="status">自动复制失败，文字已选中，请手动复制。</p> : null}
         </div>
       ) : null}
 
@@ -194,7 +194,7 @@ function LooseActions({ actions }: { actions: string[] }) {
             <button type="button" onClick={() => void copy.copyText(key, text)} className="mt-1 inline-flex min-h-11 items-center text-sm text-blue underline underline-offset-2">
               {copy.states[key] === 'copied' ? '已复制' : copy.states[key] === 'manual' ? '再试一次复制' : '复制这条建议'}
             </button>
-            {copy.states[key] === 'manual' ? <p className="mt-1 text-xs text-amber" role="status">自动复制失败，文字已选中，请手动复制。</p> : null}
+            {copy.states[key] === 'manual' ? <p data-report-pdf-exclude className="mt-1 text-xs text-amber" role="status">自动复制失败，文字已选中，请手动复制。</p> : null}
           </div>
         );
       })}

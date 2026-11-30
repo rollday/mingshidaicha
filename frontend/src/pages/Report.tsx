@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { AuditReport } from '../types/audit.ts';
 import { Button } from '../components/base/index.tsx';
 import { money } from '../lib/format.ts';
@@ -19,7 +19,6 @@ export default function Report({
   onSearch,
   onCancel,
   onReadOfficial,
-  onDownloadPdf,
 }: {
   report: AuditReport;
   onBack: () => void;
@@ -30,17 +29,19 @@ export default function Report({
   onSearch:(name:string)=>void;
   onCancel:()=>void;
   onReadOfficial:(url:string)=>void;
-  onDownloadPdf:()=>Promise<Blob>;
 }) {
+  const reportRef = useRef<HTMLElement>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState('');
   const loan = report.facts.loan;
   const downloadPdf = async () => {
-    if (downloadingPdf) return;
+    const reportElement = reportRef.current;
+    if (downloadingPdf || busy || !reportElement) return;
     setDownloadingPdf(true);
     setPdfError('');
     try {
-      const blob = await onDownloadPdf();
+      const { captureReportPdf } = await import('../lib/capture-report-pdf.ts');
+      const blob = await captureReportPdf(reportElement);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       const date = report.generated_at.slice(0, 10).replace(/[^0-9-]/g, '') || 'report';
@@ -50,17 +51,14 @@ export default function Report({
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
-        ? error.message
-        : 'PDF 报告生成失败，请稍后重试。';
-      setPdfError(message);
+    } catch {
+      setPdfError('PDF 报告生成失败，请重试下载。');
     } finally {
       setDownloadingPdf(false);
     }
   };
   return (
-    <section className="mx-auto flex w-full max-w-220 animate-rise flex-col gap-6">
+    <section ref={reportRef} className="mx-auto flex w-full max-w-220 animate-rise flex-col gap-6">
       <header className="flex flex-col gap-3 border-b border-line pb-4 sm:flex-row sm:items-end sm:justify-between sm:pb-6">
         <div className="flex min-w-0 flex-col gap-1">
           <Button variant="text" onClick={onBack} disabled={busy} className="w-fit text-sm text-mute hover:text-ink">← 返回修改信息</Button>
@@ -81,7 +79,7 @@ export default function Report({
             生成时间：{new Date(report.generated_at).toLocaleString('zh-CN')}
           </p>
         </div>
-        <div className={`grid ${busy ? 'grid-cols-2' : 'grid-cols-3'} gap-2 sm:flex sm:flex-wrap sm:justify-end`}>
+        <div data-report-pdf-exclude className={`grid ${busy ? 'grid-cols-2' : 'grid-cols-3'} gap-2 sm:flex sm:flex-wrap sm:justify-end`}>
           <Button variant="secondary" className="w-full !px-2 !text-2xs sm:w-auto sm:!px-5 sm:!text-base" onClick={onRetry} disabled={busy}>{busy ? (stage==='read_official_source'?'正在读取官方详情…':stage.startsWith('search_') ? '正在检索公开来源…' : '正在生成报告…') : '重新生成报告'}</Button>
           {busy && <Button className="w-full sm:w-auto" onClick={onCancel}>取消任务</Button>}
           <Button variant="secondary" className="w-full !px-2 !text-2xs sm:w-auto sm:!px-5 sm:!text-base" disabled={busy || downloadingPdf} onClick={() => void downloadPdf()}>{downloadingPdf ? '正在生成 PDF…' : '下载 PDF 报告'}</Button>
@@ -89,7 +87,7 @@ export default function Report({
         </div>
       </header>
 
-      {pdfError ? <p className="-mt-5 text-sm text-red" role="alert">{pdfError}</p> : null}
+      {pdfError ? <p data-report-pdf-exclude className="-mt-5 text-sm text-red" role="alert">{pdfError}</p> : null}
 
       <div className="flex flex-col gap-6">
         <VerdictCard report={report} />
