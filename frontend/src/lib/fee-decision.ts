@@ -1,5 +1,6 @@
 import type { CaseFacts, Evidence } from '../types/audit.ts';
 import type { FeePrefill } from '../../../shared/fee-prefill.ts';
+import { isExternalUnspecifiedFee } from '../../../shared/fee-status.ts';
 import { money } from './format.ts';
 
 type Fee = CaseFacts['fees'][number];
@@ -20,6 +21,17 @@ export function feeVerdict(fee: Fee, facts: CaseFacts, suggestion?: FeePrefill):
   const basis = feeBasis(facts, fee);
   if (fee.contingent === true) {
     return { tone: 'included', sentence: '这笔只在逾期、违约等情况下才产生，不参与年化计算。', detail: '不算进正常还款，保留在报告里说明即可。' };
+  }
+  if (isExternalUnspecifiedFee(fee)) {
+    const sentence = '合同约定了这项收费，但金额写在另行签署的协议里，本次材料没有数字。';
+    if (fee.included_in_cashflows === true) {
+      return { tone: 'included', sentence, detail: '按目前确认的信息，已包含在到账额或还款安排中。可补齐实际到账和还款金额，并索取协议核对这笔费用。' };
+    }
+    return {
+      tone: 'unknown',
+      sentence,
+      detail: '按不含这项计算，得到的是成本下界；报告会醒目标注，签字前务必索要那份协议补充核查。',
+    };
   }
   if (fee.included_in_cashflows === true) {
     return { tone: 'included', sentence: `这笔钱已经算在${basis}里了。`, detail: '不用再单加；改动金额会重算真实年化。' };
@@ -46,6 +58,11 @@ export function feeBlockers(facts: CaseFacts): string[] {
   return blockers;
 }
 
+/** 补填金额即视为“金额已写明”：同步撤掉“另行签署协议、未载明金额”的标记，避免规则继续按未载明处理。 */
+export function commitFeeAmount(fee: Fee, amount: string | null): Fee {
+  return { ...fee, amount, pricing_status: amount === null ? fee.pricing_status : 'stated' };
+}
+
 /** Remaining unknowns are submitted as-is; the report states them. */
 export function feeGaps(facts: CaseFacts): string[] {
   const gaps: string[] = [];
@@ -55,10 +72,14 @@ export function feeGaps(facts: CaseFacts): string[] {
     if ((!name || name === '待确认费用') && fee.amount === null && fee.timing === 'unknown') return;
     if (fee.contingent === null) { gaps.push(`${label}还没选“是否只在违约等情况下产生”。`); return; }
     if (fee.contingent) return;
-    if (fee.amount === null) gaps.push(`${label}还差金额。`);
-    if (!['upfront', 'per_period', 'at_maturity', 'specific_period'].includes(fee.timing)) gaps.push(`${label}还差收费时间。`);
-    if (fee.included_in_cashflows === null) gaps.push(`${label}还没选“算在里面还是另收”。`);
-    if (fee.timing === 'specific_period' && fee.period === null) gaps.push(`${label}还差收取期数。`);
+    // 费用只在另签协议里定价时，仍可提交。已知的收费时间和计入方式可以单独确认。
+    const externalUnspecified = isExternalUnspecifiedFee(fee);
+    if (!externalUnspecified) {
+      if (fee.amount === null) gaps.push(`${label}还差金额。`);
+      if (!['upfront', 'per_period', 'at_maturity', 'specific_period'].includes(fee.timing)) gaps.push(`${label}还差收费时间。`);
+      if (fee.included_in_cashflows === null) gaps.push(`${label}还没选“算在里面还是另收”。`);
+      if (fee.timing === 'specific_period' && fee.period === null) gaps.push(`${label}还差收取期数。`);
+    }
   });
   if (facts.loan.repay_method === 'schedule' && facts.repayments.length === 0) gaps.push('还款方式选了“按明确还款计划”，但没有填还款计划明细。');
   return gaps;

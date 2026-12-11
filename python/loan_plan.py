@@ -10,9 +10,9 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from typing import Any
 
 try:
-    from .calculation import CalculationError, calculate
+    from .calculation import CalculationError, build_comparison, calculate
 except ImportError:  # worker.py is also launched directly from the python directory
-    from calculation import CalculationError, calculate
+    from calculation import CalculationError, build_comparison, calculate
 
 
 _DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
@@ -127,15 +127,20 @@ def _gen_standard(method: str, principal: Decimal, term: int, periods_per_year: 
 
 
 def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
-                start: date | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Decimal, list[dict[str, Any]]]:
+                start: date | None, has_stated_payments: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Decimal,
+                                             list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     if not isinstance(fees, list):
         raise CalculationError("INVALID_INPUT", "fees must be an array")
     if len(fees) > 50:
         raise CalculationError("INVALID_INPUT", "At most 50 fees are supported")
     calculation_fees: list[dict[str, Any]] = []
     fee_totals: list[dict[str, Any]] = []
+    # 与 calculation_fees 逐行对应，用来事后按费用 id 剔除；不能塞进行本身，
+    # 否则会随 input.fees 一起流进严格校验的 schema。
+    row_ids: list[str] = []
     additional = _ZERO
     ledger: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
     missing: list[str] = []
     for index, fee in enumerate(fees):
         path = f"fees[{index}]"
@@ -157,6 +162,21 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
         if contingent is not False:
             continue
         amount_value = fee.get("amount")
+        if amount_value is None and fee.get("pricing_status") == "external_unspecified":
+            # 按本金和利率推算的还款额不含未载明的费用，只有实际到账额或已给出的还款额能覆盖它。
+            if fee.get("included_in_cashflows") is True:
+                fee_timing = fee.get("timing")
+                deducted = fee_timing == "upfront" or (fee_timing == "specific_period" and fee.get("period") == 0)
+                if deducted or has_stated_payments:
+                    continue
+            if any(not isinstance(fee.get(key), str) or not fee[key].strip() for key in ("id", "name")):
+                continue
+            payee = fee.get("payee")
+            excluded.append({"id": fee["id"], "name": fee["name"],
+                             "payee": payee if isinstance(payee, str) and payee.strip() else None})
+            ledger.append({"fee_index": index, "id": fee["id"], "name": fee["name"],
+                           "category": "excluded_unspecified", "total": "0", "occurrences": []})
+            continue
         if amount_value is None:
             missing.append(f"{path}.amount")
             continue
@@ -214,9 +234,10 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
             else:
                 row["period"] = at
             calculation_fees.append(row)
+            row_ids.append(fee["id"])
     if missing:
         _missing(sorted(set(missing)))
-    return calculation_fees, fee_totals, additional, ledger
+    return calculation_fees, fee_totals, additional, ledger, excluded, row_ids
 
 
 def _inconsistent(message: str, details: dict[str, Any]) -> None:
@@ -396,8 +417,9 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             # Contractual equal periods retain nominal/effective conventions even when a start date exists.
             payment_rows = _payment_rows(payment_amounts, timing=timing, dates=None)
 
-        fee_rows, fee_totals, total_additional_fees, fee_ledger = _build_fees(
-            payload.get("fees", []), term, timing, dates, start
+        has_stated_payments = bool(explicit) or (fixed_payment is not None and method != "equal_principal")
+        fee_rows, fee_totals, total_additional_fees, fee_ledger, excluded_unspecified, fee_row_ids = _build_fees(
+            payload.get("fees", []), term, timing, dates, start, has_stated_payments
         )
         standard_payments = (_gen_standard(method, principal, term, periods_per_year, apr, None)
                              if not explicit and method == "equal_installment" and apr is not None else None)
@@ -444,10 +466,53 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             calculation_result['xirr_apr'] = dated_result['xirr_apr']
             if calculation_input['quoted_method'] == 'xirr':
                 calculation_result['comparison'] = dated_result['comparison']
+            elif calculation_input['quoted_method'] == 'unknown' and calculation_input.get('quoted_apr') is not None:
+                # 定期口径那一轮还没有 xirr，补算后必须用完整的候选口径重做下界判定，
+                # 否则“口径无关”的结论会漏掉按实际日期年化这一端。
+                calculation_result['comparison'] = build_comparison(
+                    calculation_input['quoted_apr'],
+                    calculation_input.get('comparison_tolerance_pp', '0.5'),
+                    {'nominal': calculation_result.get('nominal_apr'),
+                     'effective': calculation_result.get('effective_apr'),
+                     'simple': calculation_result.get('simple_apr'),
+                     'xirr': calculation_result.get('xirr_apr')},
+                    'unknown',
+                    len(calculation_result['cashflows']),
+                )
         total_repayment = sum(payment_amounts, _ZERO)
+        # 表外另付费用的对照测算：只剔除“未列在明示表、未含在还款/到账里、非或有且有金额”的费用，
+        # 用同一套 Decimal 现金流再算一次；算不出来就宁可不给数字。
+        undisclosed_ids = {
+            fee.get("id") for fee in payload.get("fees", [])
+            if isinstance(fee, dict) and fee.get("contingent") is False and fee.get("in_disclosure") is False
+            and fee.get("included_in_cashflows") is False and fee.get("amount") is not None
+        }
+        undisclosed_total = sum((Decimal(item["total"]) for item in fee_totals
+                                 if item["contingent"] is False and item["id"] in undisclosed_ids), _ZERO)
+        without_undisclosed_fees = None
+        if undisclosed_total > _ZERO:
+            reduced = [row for row, fee_id in zip(fee_rows, fee_row_ids) if fee_id not in undisclosed_ids]
+            try:
+                reduced_result = calculate(dict(calculation_input, fees=reduced))
+            except CalculationError:
+                reduced_result = None
+            if reduced_result is not None:
+                # 两边必须同口径：按实际日期还款时名义年化不存在，只能取 xirr；
+                # 否则跟明示表用的口径走（名义/复利/单利），拿不到再退回名义年化。
+                comparison_method = (calculation_result.get("comparison") or {}).get("method")
+                method = "xirr" if timing == "dated" else comparison_method if comparison_method in ("nominal", "effective", "simple") else "nominal"
+                without_undisclosed_fees = {
+                    "fee_names": [item["name"] for item in fee_totals
+                                  if item["contingent"] is False and item["id"] in undisclosed_ids],
+                    "saving_total": _fmt(undisclosed_total),
+                    "method": method,
+                    "apr_with_fees": calculation_result.get(f"{method}_apr"),
+                    "apr_without_fees": reduced_result.get(f"{method}_apr"),
+                }
         return {
             "input": calculation_input,
             "calculation": calculation_result,
+            "without_undisclosed_fees": without_undisclosed_fees,
             "summary": {
                 "principal": _fmt(principal),
                 "disbursed": _fmt(disbursed),
@@ -458,6 +523,7 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             },
             "fee_totals": fee_totals,
             "fee_ledger": fee_ledger,
+            "excluded_unspecified_fees": excluded_unspecified,
             "reconciliation": reconciliation,
             "calendar_schedule": calendar_rows,
         }

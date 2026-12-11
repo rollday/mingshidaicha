@@ -162,7 +162,7 @@ const BTN: Record<ButtonVariant, string> = {
     "flex flex-col items-start justify-start gap-0.5 text-left p-4 rounded-md border border-line bg-surface hover:border-blue hover:-translate-y-0.5 hover:shadow-lift duration-500",
   chip:
     "min-h-10 px-4 rounded-full border border-line-strong bg-surface text-ink text-sm hover:border-ink",
-  seg: "min-h-9 min-w-18 px-4 rounded-full text-sm text-ink-soft",
+  seg: "min-h-11 min-w-18 px-4 rounded-full text-sm text-ink-soft",
   text: "inline p-0 border-0 bg-transparent text-inherit border-b border-dashed border-line-strong cursor-help",
 };
 
@@ -177,7 +177,7 @@ const BTN_DISABLED: Record<ButtonVariant, string> = {
   sample:
     "flex flex-col items-start justify-start gap-0.5 text-left p-4 rounded-md border border-line bg-surface text-mute",
   chip: "min-h-10 px-4 rounded-full border border-line bg-surface text-mute text-sm",
-  seg: "min-h-9 min-w-18 px-4 rounded-full text-sm text-mute",
+  seg: "min-h-11 min-w-18 px-4 rounded-full text-sm text-mute",
   text: "inline p-0 border-0 bg-transparent text-mute border-b border-dashed border-line-strong cursor-help",
 };
 
@@ -264,7 +264,7 @@ export function Segmented<T extends string>({
       {/* 滑块保留原几何与 ease-thumb 回弹；选中项的文字颜色由 Button 的 pressed 分支接管。 */}
       <span
         aria-hidden="true"
-        className="absolute inset-y-1 left-1 rounded-full bg-ink shadow-thumb transition-transform duration-500 ease-thumb"
+        className="pointer-events-none absolute inset-y-1 left-1 rounded-full bg-ink shadow-thumb transition-transform duration-500 ease-thumb"
         style={{ width: `calc(${width}% - 4px)`, transform: `translateX(${index * 100}%)` }}
       />
       {options.map((o) => (

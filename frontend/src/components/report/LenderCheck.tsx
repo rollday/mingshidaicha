@@ -57,14 +57,14 @@ export function LenderCheck({ report,busy,onSearch,onReadOfficial }: { report: A
           {rows.map(([label, value]) => <div key={label} className="flex items-center justify-between gap-3 border-t border-line pt-3"><dt className="text-sm text-mute">{label}</dt><dd><Tag tone={value === true ? 'green' : value === false ? 'amber' : 'neutral'}>{triState(value)}</Tag></dd></div>)}
         </dl>
         <p className="border-t border-line pt-4 text-sm text-mute">以上是用户确认的主体资质，不等于系统已联网查验。</p>
-        <div className="flex flex-col gap-3 border-t border-line pt-4"><h3 className="text-base font-medium">检索公开来源</h3><p className="text-sm text-mute">点击后会将机构名称发送给搜索服务，查找监管和企业登记公开页面。结果作为核实线索，不自动改变上方资质信息。</p><Field><input aria-label="公开检索的机构名称" className={fieldInputClass} value={name} maxLength={100} onChange={event=>setName(event.target.value)} placeholder="请输入合同上的完整机构名称" /></Field><Button disabled={busy || name.trim().length<2} onClick={()=>onSearch(name.trim())} className="self-start">检索公开来源</Button></div>
+        <div data-report-pdf-exclude className="flex flex-col gap-3 border-t border-line pt-4"><h3 className="text-base font-medium">检索公开来源</h3><p className="text-sm text-mute">点击后会将机构名称发送给搜索服务，查找监管和企业登记公开页面。结果作为核实线索，不自动改变上方资质信息。</p><p className="text-xs text-mute">公开检索只核对公开页面是否提到该机构，不代表机构资质结论；名称含“示例、模拟、虚构”等字样时不会发起检索。</p><Field><input aria-label="公开检索的机构名称" className={fieldInputClass} value={name} maxLength={100} onChange={event=>setName(event.target.value)} placeholder="请输入合同上的完整机构名称" /></Field><Button disabled={busy || name.trim().length<2} onClick={()=>onSearch(name.trim())} className="self-start">检索公开来源</Button></div>
         {result && result.name===name.trim() && <div className="flex flex-col gap-4">
           <p className="text-xs text-mute">检索名称：{result.name} · {new Date(result.queried_at).toLocaleString('zh-CN')}</p>
           {result.categories.map(category => {
             const visible = category.sources.filter(source => !isPlaceholderSource(source));
             return <div key={category.kind} className="rounded-md border border-line p-4">
             <h4 className="text-base font-medium">{labels[category.kind]}</h4>
-            <p className="mt-1 text-xs text-mute">{category.status==='unavailable'?'本次检索未完成，可重试':category.status==='sources_found'&&visible.length>0?'检索到公开页面，可打开原文或读取已接通的官方详情':'未检索到相关索引页面；不代表没有相关资质或记录'}</p>
+            <p className="mt-1 text-xs text-mute">{category.error_code==='SEARCH_SIMULATED_LENDER'?'名称像模拟或占位机构，本次未检索':category.status==='unavailable'?'本次检索未完成，可重试':category.status==='sources_found'&&visible.length>0?'检索到公开页面，可打开原文或读取已接通的官方详情':'未检索到相关索引页面；不代表没有相关资质或记录'}</p>
             {category.kind==='license'&&<p className="mt-2 text-xs text-mute">金融许可证官方查询入口需要验证码，目前请人工查询。</p>}
             {category.kind==='registry'&&<p className="mt-2 text-xs text-mute">企业登记详情尚未接通，请在官方公示系统核对。</p>}
             {visible.map(source=>{

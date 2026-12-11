@@ -48,7 +48,9 @@ class PdfTests(unittest.TestCase):
             self.assertEqual(error.exception.code, "PDF_ENCRYPTED")
 
     def test_corrupt_pdf_is_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
+        # Windows 上 PyMuPDF 打开失败时仍持有文件句柄，清理临时目录会报占用；
+        # 这里只关心错误码，忽略清理阶段的权限错误。
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             path = Path(directory) / "bad.pdf"
             path.write_bytes(b"not a PDF")
             with self.assertRaises(PdfError) as error:

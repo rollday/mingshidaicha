@@ -22,6 +22,56 @@ test('source-backed disclosure keeps the APR, confirms its method when stated an
   }
 });
 import { config } from '../src/config.ts';
+import { samples } from '../src/samples.ts';
+
+test('two aggregate APRs on one line conflict instead of keeping only the first', async () => {
+  // rollday 原句：同一行并排写了两个不同口径的年化，不能只认第一个。
+  for (const text of [
+    '个人贷款综合融资成本明示表\n年化综合融资成本（单利）12%；年化综合融资成本（复利）18%',
+    '个人贷款综合融资成本明示表\n年化综合融资成本（单利）12%，年化综合融资成本（复利）18%',
+  ]) {
+    const model = new CaseModel(config);
+    model.json = async () => ({
+      facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'simple' } }),
+      evidence: [], questions: [], conflicts: [],
+    });
+    const result = await model.extract([{ id: 'd', role: 'disclosure', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+    assert.equal(result.facts.disclosure.quoted_apr, null, text);
+    assert.equal(result.facts.disclosure.quoted_method, 'unknown', text);
+    assert(result.questions.some(question => question.field === 'disclosure.quoted_apr'), text);
+  }
+});
+
+test('a parenthesised APR written before a bare one is not swallowed by pattern order', async () => {
+  // 前一条带（单利）、后一条普通写法：要按原文位置取第一个，不能按正则数组顺序取到后面的 18%。
+  const text = '个人贷款综合融资成本明示表\n年化综合融资成本（单利）12%，年化综合融资成本 18%';
+  const model = new CaseModel(config);
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'simple' } }),
+    evidence: [], questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'disclosure', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, null);
+  assert.equal(result.facts.disclosure.quoted_method, 'unknown');
+  assert(result.questions.some(question => question.field === 'disclosure.quoted_apr'));
+});
+
+test('a second APR on the same line keeps the original clause as its quote', async () => {
+  // 两条同为 12%，但后一条带（单利）：口径引文必须还是原文，不能变成 NFKC 之后的半角标点。
+  const text = '个人贷款综合融资成本明示表\n年化综合融资成本 12%，年化综合融资成本（单利）12%';
+  const model = new CaseModel(config);
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'unknown' } }),
+    evidence: [], questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'disclosure', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(result.facts.disclosure.quoted_method, 'simple');
+  const methodQuote = result.evidence.find(item => item.field === 'disclosure.quoted_method');
+  assert(methodQuote, '口径引文应存在');
+  assert(text.includes(methodQuote!.quote), methodQuote!.quote);
+  assert.match(methodQuote!.quote, /（单利）/);
+});
 
 test('extraction does not turn unproven missing disclosure into confirmed defects', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
@@ -108,6 +158,43 @@ test('table-split aggregate APR lines are grounded with their exact two-line quo
   assert(text.includes(quote!.quote));
 });
 
+test('a bare loan interest rate is not kept as total APR when other fees exist', async () => {
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({
+      disclosure: { quoted_apr: '0.12', quoted_method: 'nominal' },
+      fees: [{ id: 'f1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+    }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote: '贷款年利率 12%' }],
+    questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: '借款合同\n贷款年利率 12%\n每期还款 888.49 元' }] }], undefined, new AbortController().signal, () => {});
+  // 有正常费用时，纯利息年利率不能顶替综合融资成本年化。
+  assert.equal(result.facts.disclosure.quoted_apr, null);
+  assert.equal(result.facts.disclosure.quoted_method, 'unknown');
+});
+
+test('a kept fallback quote still needs its method word in the source', async () => {
+  const build = (quote: string) => async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'nominal' } }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote }],
+    questions: [], conflicts: [],
+  });
+  // 原文写明了单利，兜底保留时口径要跟着这句话走，而不是沿用模型猜的 nominal。
+  const stated = new CaseModel({ ...config, apiKey: undefined });
+  stated.json = build('本合同项下资金的年化成本为 12%（单利）');
+  const kept = await stated.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: '本合同项下资金的年化成本为 12%（单利）' }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(kept.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(kept.facts.disclosure.quoted_method, 'simple');
+
+  // 原文没写口径词：落回 unknown，不能把模型的猜测当成已确认口径。
+  const guessed = new CaseModel({ ...config, apiKey: undefined });
+  guessed.json = build('本合同项下资金的年化成本为 12%');
+  const unknown = await guessed.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: '本合同项下资金的年化成本为 12%' }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(unknown.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(unknown.facts.disclosure.quoted_method, 'unknown');
+});
+
 test('parenthesised method qualifiers after a comma are recognised without inventing labels', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
   model.json = async () => ({ facts: caseFactsSchema.parse({}), evidence: [], questions: [], conflicts: [] });
@@ -120,4 +207,45 @@ test('parenthesised method qualifiers after a comma are recognised without inven
     const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: line }] }], undefined, new AbortController().signal, () => {});
     assert.equal(result.facts.disclosure.quoted_method, method, line);
   }
+});
+
+test('a mid-line nominal total cost clause in the S2 sample is grounded instead of erased', async () => {
+  const s2 = samples.find(sample => sample.id === 'S2')!;
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({ facts: caseFactsSchema.parse({}), evidence: [], questions: [], conflicts: [] });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: s2.text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(result.facts.disclosure.quoted_method, 'nominal');
+  const quote = result.evidence.find(e => e.field === 'disclosure.quoted_apr');
+  assert(quote);
+  assert(s2.text.includes(quote!.quote));
+  assert.match(quote!.quote, /名义年化综合融资成本12%/);
+});
+
+test('a model rate quote survives when the wording escapes the pattern but the percentage matches', async () => {
+  const text = '第七条：本笔贷款按一次性收取方式计费，综合成本折算为13.5%（具体以放款日为准）。';
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.135', quoted_method: 'unknown' } }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote: '综合成本折算为13.5%' }],
+    questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, '0.135');
+  assert(result.evidence.some(e => e.field === 'disclosure.quoted_apr' && e.quote === '综合成本折算为13.5%'));
+  assert(result.questions.some(q => q.field === 'disclosure.quoted_method'));
+  assert(!result.questions.some(q => q.field === 'disclosure.quoted_apr'));
+});
+
+test('a model rate quote is still erased when no quoted percentage matches its value', async () => {
+  const text = '第七条：本笔贷款按一次性收取方式计费，综合成本折算为13.5%（具体以放款日为准）。';
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.2', quoted_method: 'nominal' } }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote: '综合成本折算为13.5%' }],
+    questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, null);
+  assert(result.questions.some(q => q.field === 'disclosure.quoted_apr'));
 });

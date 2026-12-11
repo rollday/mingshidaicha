@@ -50,7 +50,10 @@ async function waitForFile(path: string) {
   throw new Error(`Timed out waiting for ${path}`);
 }
 
-test('PDF export uses only the completed report in the requesting session and its exact revision', async t => {
+// Windows 无法直接执行带 shebang 的假 Python 脚本（spawn 不认 .cmd 以外的手写脚本），
+// 该用例的中途替换逻辑只在 POSIX 环境验证；Windows 下 PDF 生成本身由 Windows 单测覆盖。
+test('PDF export uses only the completed report in the requesting session and its exact revision',
+  { skip: process.platform === 'win32' ? 'fake Python worker script needs a POSIX shell' : false }, async t => {
   const settings = { ...config, apiKey: undefined, port: 0 };
   const backend = await createBackend(settings);
   backend.server.listen(0, '127.0.0.1');

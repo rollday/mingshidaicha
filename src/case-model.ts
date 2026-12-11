@@ -39,9 +39,12 @@ function verifyExtractionEvidence(output: CaseExtraction, materials: SourceMater
   return output;
 }
 
+const RETRY_BASE_MS = 250;
+/** 网关抖动通常持续 1–2 秒：瞬态错误单独退避两次，不占用结构纠错预算。 */
+const TRANSIENT_DELAYS_MS = [600, 1500];
+
 export class CaseModel {
-  settings: Config;
-  client?: OpenAI;
+  settings: Config;  client?: OpenAI;
   constructor(settings: Config) {
     this.settings = settings;
     if (settings.apiKey) this.client = new OpenAI({ apiKey: settings.apiKey, baseURL: settings.baseURL, timeout: settings.modelTimeout, maxRetries: 0 });
@@ -83,16 +86,35 @@ export class CaseModel {
     return requestOnce();
   }
 
-  async json(system: string, content: string | ChatCompletionContentPart[], signal: AbortSignal, progress: (bytes: number) => void, onDelta?: (delta:string)=>void, onRetry?: () => void, retryBudget: { remaining: number } = { remaining: 1 }): Promise<unknown> {
-    try {
-      return await this.jsonOnce(system, content, signal, progress, onDelta);
-    } catch (error) {
-      if (signal.aborted) throw new AppError('TASK_CANCELLED', '任务已取消。', 499);
-      if (!(error instanceof AppError) || error.code !== 'MODEL_INVALID_JSON' || retryBudget.remaining <= 0) throw error;
-      retryBudget.remaining--;
-      onRetry?.();
-      return this.jsonOnce(system, content, signal, progress, onDelta);
+  async json(system: string, content: string | ChatCompletionContentPart[], signal: AbortSignal, progress: (bytes: number) => void, onDelta?: (delta:string)=>void, onRetry?: () => void, retryBudget: { remaining: number } = { remaining: 1 }, transientBudget: { remaining: number } = { remaining: TRANSIENT_DELAYS_MS.length }): Promise<unknown> {
+    // 网络抖动/429 与“JSON 结构不对”是两类问题：各自独立计数，
+    // 否则一次 5xx 就会把后面的结构纠错机会一起吃掉。
+    for (;;) {
+      try {
+        return await this.jsonOnce(system, content, signal, progress, onDelta);
+      } catch (error) {
+        if (signal.aborted) throw new AppError('TASK_CANCELLED', '任务已取消。', 499);
+        const code = error instanceof AppError ? error.code : null;
+        const transient = code === 'MODEL_RATE_LIMIT' || code === 'MODEL_UNAVAILABLE';
+        const retryable = transient || code === 'MODEL_INVALID_JSON';
+        const budget = transient ? transientBudget : retryBudget;
+        if (!retryable || budget.remaining <= 0) throw error;
+        budget.remaining--;
+        onRetry?.();
+        await this.backoff(transient
+          ? TRANSIENT_DELAYS_MS[TRANSIENT_DELAYS_MS.length - 1 - budget.remaining]!
+          : RETRY_BASE_MS, signal);
+      }
     }
+  }
+
+  private backoff(delay: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(new AppError('TASK_CANCELLED', '任务已取消。', 499));
+      const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, delay + Math.floor(Math.random() * 100));
+      const onAbort = () => { clearTimeout(timer); reject(new AppError('TASK_CANCELLED', '任务已取消。', 499)); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   async extract(materials: SourceMaterial[], context: { is_student?: boolean | null; purpose?: string } | undefined,
@@ -103,7 +125,7 @@ export class CaseModel {
 借款人背景只使用给定context或原文，不能猜学生身份。lender.type取bank/consumer_finance/microloan/platform/other/unknown；licensed仅有明确证据或用户已核实时填写，不能以名称推定持牌；internet_consumer_loan、internet_assisted(商业银行互联网助贷业务)须有证据，否则null。原文明示该笔贷款属于互联网消费贷款时可填true并引用该句；仅提到APP、线上或网上申请时提取相关原文供核对，不要仅凭渠道断言它一定是互联网消费贷款。
 所有金额和利率都必须是JSON字符串，不能是JSON数字。例如principal:"10000"、period_payment:"888.49"、nominal_apr:"0.12"、quoted_apr:"0.12"、fees[].amount:"50"。仅期数和页码用JSON整数；未知值用null。这些示例不是本案事实，不能照抄。
 loan金额单位必须元；本金principal和实际到账disbursed分开，原文没写到账不能默认相等。term_periods是期数；periods_per_year明确月度为12、年度为1，不明确则保留默认12并提问。repay_method为equal_installment/equal_principal/interest_only/bullet/schedule/unknown；period_payment每期约定还本息或明确的还款总额，nominal_apr是合同名义年利率的小数字符串。可以提取本金、期数、每期金额，由Python生成计划，不要自行展开repayments；repayments仅在原文明列逐期表时提取。start_date为放款日期YYYY-MM-DD。
-fees逐项结构为{id:'f1',name,amount:字符串或null,timing:'upfront'|'per_period'|'at_maturity'|'specific_period'|'unknown',period:整数或null,payee:名称或null,payee_type:'lender'|'platform'|'guarantor'|'other'|'unknown',in_disclosure:布尔或null,included_in_cashflows:布尔或null,included_in_disclosed_cost:布尔或null,contingent:布尔或null}。amount是单次金额，每期费用由Python扩展。不能把利息作为fee重复计算；百分比费用无法直接提取金额时填null。正常费用contingent=false；逾期罚息/提前还款等附条件收费contingent=true。借款必须缴纳的保险保费属于正常费用，保险理赔是否发生不改变保费是否为正常履约成本。费用已包含在实际到账净额或约定还款额中时included_in_cashflows=true；明确在其之外另收时false，不确定null并提问。included_in_disclosed_cost独立表示是否纳入明示的年化合计，不等同于已包含在还款额。不确定填null。多材料同一费用合并，不同收费不合并。
+fees逐项结构为{id:'f1',name,amount:字符串或null,timing:'upfront'|'per_period'|'at_maturity'|'specific_period'|'unknown',period:整数或null,payee:名称或null,payee_type:'lender'|'platform'|'guarantor'|'other'|'unknown',in_disclosure:布尔或null,included_in_cashflows:布尔或null,included_in_disclosed_cost:布尔或null,contingent:布尔或null,pricing_status:'stated'|'external_unspecified'|'unknown'（仅在“另行签署协议”场景填external_unspecified）}。amount是单次金额，每期费用由Python扩展。不能把利息作为fee重复计算；百分比费用无法直接提取金额时填null。正常费用contingent=false；逾期罚息/提前还款等附条件收费contingent=true。借款必须缴纳的保险保费属于正常费用，保险理赔是否发生不改变保费是否为正常履约成本。若合同只写“以另行签署的《担保/咨询/服务合同》约定为准”等已约定收费、但本次材料未载明金额，必须保留该费用：amount填null、contingent填false、pricing_status填'external_unspecified'，并摘录该句原文；不要因为缺金额就丢弃或并入其他费用。费用已包含在实际到账净额或约定还款额中时included_in_cashflows=true；明确在其之外另收时false，不确定null并提问。included_in_disclosed_cost独立表示是否纳入明示的年化合计，不等同于已包含在还款额。不确定填null。多材料同一费用合并，不同收费不合并。
 disclosure.present表示是否提供明示表。quoted_method仅明确标注时用nominal/effective/simple/xirr，否则unknown；quoted_apr百分比规范为小数。items_complete仅核对本金、费用名称、收取方式、标准和主体等必要列项，明确列项不完整才填false；合同另有费用未列入明示表应体现在该费用的in_disclosure，不直接断言必要列项缺失。未上传、无法找到字段、材料不完整或仅留空但无法确认要求是否适用时填null。contingent_disclosed表示或有费用披露情况：原文明确披露逾期、罚息、违约金等具体收费条款时引用原文；不能仅因未看到某个关键词就填false，也不能仅凭出现一个关键词断言完整披露，无法判断填null。in_disclosure必须对照提供的完整明示表，不能因为未上传就填false。
 funds_to为borrower/training_provider/third_party/unknown；marketing_phrases仅摘录确有的话术。
 每个关键金额、期数、利率、收费主体、学生身份、产品属性、明示表和或有费用披露判断应带evidence，field使用facts内路径如loan.principal或fees[0].amount。quote必须逐字存在于指定document_id和page的原文，不要用省略号或改写。id唯一。跨文档冲突写conflicts:{field,description,evidence_ids}，对应事实填null/unknown等用户确认。questions仅问用户能回答的事实。没有证据就保留未知，不要为了填满JSON猜测。`;
@@ -155,16 +177,31 @@ funds_to为borrower/training_provider/third_party/unknown；marketing_phrases仅
       fee.included_in_cashflows = suggestion.value;
       resolved.add(suggestion.field);
     }
+    const feeSuggestions: NonNullable<CaseExtraction['fee_suggestions']> = [];
     for (const [index, fee] of output.facts.fees.entries()) {
       const field = `fees[${index}].included_in_cashflows`;
       if (fee.contingent === true || resolved.has(field)) continue;
+      const modelReading = fee.included_in_cashflows;
       // Unsupported false is as capable of double-counting as unsupported true
       // is of omitting a fee. Model guesses in either direction stay unknown.
       fee.included_in_cashflows = null;
       if (!output.questions.some(item => item.field.replace(/^facts\./, '') === field)) {
         output.questions.push({ field, question: `请核对“${fee.name}”是否已体现在所填到账或还款额中，现有原文尚不能确定计入方式。` });
       }
+      // Keep the model's own reading as a labelled hint only: the confirmed
+      // value stays null so nothing is booked without the reader's click.
+      const quoted = output.evidence.some(item => item.field.replace(/^facts\./, '') === field);
+      const conflicting = output.conflicts.some(conflict => {
+        const path = conflict.field.replace(/^facts\./, '');
+        return ['loan', 'fees', `fees[${index}]`].some(prefix =>
+          path === prefix || path.startsWith(prefix + '.') || path.startsWith(prefix + '['));
+      });
+      if (typeof modelReading === 'boolean' && quoted && !conflicting) {
+        feeSuggestions.push({ fee_id: fee.id, suggested_value: modelReading,
+          reason: `按合同原文更可能「${modelReading ? '算在里面' : '另收'}」，点按钮即确认，也可以改选另一项。` });
+      }
     }
+    if (feeSuggestions.length) output.fee_suggestions = feeSuggestions;
     output.questions = output.questions.filter(item => !resolved.has(item.field.replace(/^facts\./, '')));
     // Absence in the supplied material is not itself proof of a missing item.
     // Require an explicit negative statement before turning extraction into a

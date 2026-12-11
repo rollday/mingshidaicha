@@ -7,10 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { main, prepareManifest, runBatch } from '../scripts/run_batch.mjs';
+import { RULE_GRADING_POLICY } from '../shared/rule-policy.ts';
 
 const credentials = { username: 'batch-fixture', password: 'not-a-live-password-1234' };
 const authorization = 'Basic ' + Buffer.from(credentials.username + ':' + credentials.password).toString('base64');
-const policy = '2026-10-29.v2';
+const policy = RULE_GRADING_POLICY;
 const facts = { loan: { principal: '9007199254740993.01' }, fees: [] };
 
 async function fixture(t: any, behavior: { policy?: string; fail?: boolean; cleanupFails?: boolean; broken?: boolean } = {}) {

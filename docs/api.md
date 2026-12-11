@@ -47,7 +47,7 @@ task.started → case.confirmed → case.checked
 
 每个命令都有唯一 `request_id`。前端须按 ID 关联进度和结果，不能把其他任务事件覆盖到当前任务。`case.confirmed` 会增加版本并保存修正记录；使用最新版本再次确认可以重算。`case.get {case_id}` 回读当前快照；`case.report {case_id,expected_revision}` 重试报告，必须已经确认过。
 
-计算结果的 `comparison.method_basis` 区分 `explicit`、`assumed_simple` 和 `unavailable`；`disclosed_method` 保留用户确认的原始披露口径。原口径未知且满足单利计算条件时，可以展示“按单利推定”的结果，R02 仍列为待核实；不能计算或缺少标注值时不生成差额结论。
+计算结果的 `comparison.method_basis` 区分 `explicit`、`assumed_simple`、`method_invariant_bound` 和 `unavailable`；`disclosed_method` 保留用户确认的原始披露口径。原口径未知时，先做口径无关下界判定：名义、复利与按实际日期三种口径中最保守的一端仍超出容差，才标记 `method_invariant_bound` 并判定为确认差异；落在灰区内仍按单利推定或待确认处理。不能计算或缺少标注值时不生成差额结论。
 
 `comparison.status` 为 `complete`、`provisional` 或 `unavailable`。完整比较同时提供披露年化、同口径重算值、有符号差额和是否超过容差。预计但未确认的单利口径为 `provisional`。无法比较时 `unavailable_reason` 区分缺少综合成本披露值、披露口径待确认和当前现金流无法按披露口径重算。其他可用年化继续保留并标注重算口径。明确标注单利且现金流为规则定额付息、到期一次还本时，可按实际支出计算单利年化。
 
@@ -104,7 +104,7 @@ PDF worker 可选 `stream_progress:true` 时按 NDJSON 发送 `{progress:{stage:
 
 ## 显示规则
 
-规则性质、必要条件和完整分级表见 [rules.md](rules.md)。本次策略为 `2026-10-29.v2`。每项规则新增 `nature`（`prohibited/disclosure/advisory`）、`default_level`、`fact_state`（`sufficient/insufficient/not_applicable`）、`risk_level` 和 `grading_policy`。`level` 依据性质与本次四态结果动态计算；`default_level` 不能当本次结论。为兼容既有字段，未命中/不适用的 `level` 为 blue，前端仍须按状态显示绿/中性。
+规则性质、必要条件和完整分级表见 [rules.md](rules.md)。本次策略为 `2026-12-11.v3`。每项规则新增 `nature`（`prohibited/disclosure/advisory`）、`default_level`、`fact_state`（`sufficient/insufficient/not_applicable`）、`risk_level` 和 `grading_policy`。`level` 依据性质与本次四态结果动态计算；`default_level` 不能当本次结论。为兼容既有字段，未命中/不适用的 `level` 为 blue，前端仍须按状态显示绿/中性。
 
 报告新增顶层 `grading_policy`、`conclusion.counts`（`confirmed_issues/pending_checks/advisory_hints/not_triggered/not_applicable`）与 `conclusion.information_incomplete`。总评颜色只汇总确定命中的禁止性/披露核查，信息不足和阅读提示单独计数；总评 blue 不表示已核验安全或合规。`partial` 仍只表示本次不能核算。实时预览与最终报告统一调用共享的 `rulePresentation`，不得将所有 triggered 都画红，也不得把所有 unknown 都画黄。
 

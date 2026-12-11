@@ -73,3 +73,22 @@ test('summary drops a vague evidence-reference sentence instead of showing it at
   assert.equal(report.narrative.summary,'本次核查确认费用披露存在差异。');
   assert.doesNotMatch(report.narrative.summary,/上述已确认事实/);
 });
+
+test('a comparison of partial cash flows never goes through the AI writer or its live draft', async () => {
+  const fixture = mockModel(['{"summary":"本次重算与披露一致，无需核实年化差异。","findings":[],"actions":[],"limitations":["资料有限"]}']);
+  const original = calculatedInput();
+  const report = await generateReport(fixture.model, {
+    ...original,
+    calculation: {
+      ...original.calculation,
+      excluded_unspecified_fees: [{ id: 'fee', name: '委托担保费', payee: null }],
+      calculation: { ...original.calculation.calculation, comparison: {
+        ...original.calculation.calculation.comparison, method_basis: 'assumed_simple',
+      } },
+    },
+  }, new AbortController().signal, () => {}, () => assert.fail('partial comparison must not enter the live AI draft'));
+  assert.equal(fixture.calls(), 0);
+  assert.deepEqual(report.generation, { mode: 'template', model: null, validated: false, attempts: 0, error_code: null });
+  assert.match(report.conclusion.summary, /支付合计为 1200\.00 元.*都还没算进未载明金额的费用（委托担保费）.*再核对/s);
+  assert.doesNotMatch(JSON.stringify(report.narrative), /与披露一致|无需核实|差额按单利推定/);
+});

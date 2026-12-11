@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { config } from '../src/config.ts';
 import { commandSchema } from '../src/contracts.ts';
 import { caseFactsSchema } from '../src/domain.ts';
-import { CaseWorkflow, caseDifferences, remapFeeEvidence } from '../src/cases.ts';
-import { displayDecimal, generateReport, type ReportInput } from '../src/report.ts';
+import { CaseWorkflow, caseDifferences, remapFeeEvidence, batchVisualPages } from '../src/cases.ts';
+import { displayDecimal, generateReport, omittedVisualPagesNotice, type ReportInput } from '../src/report.ts';
+import { formatPageRanges } from '../shared/page-ranges.ts';
 import { CaseModel, locateQuote } from '../src/case-model.ts';
 import {LenderSearchService} from '../src/lender-search.ts';
 import {OfficialInfoService} from '../src/official-info.ts';
@@ -59,10 +64,10 @@ test('report requires confirmation and cases are scoped to their session workflo
 test('public source search stays versioned and never mutates licensing facts or risk rules',async()=>{
   const workflow=new CaseWorkflow({...config,apiKey:undefined});
   const url='https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=900000011';
-  workflow.search=new LenderSearchService({url:'https://search.example/mcp',timeout:1000},async()=>({content:[{type:'text',text:`[1] Title: 示例银行公告\nURL: ${url}\n[Text]: 示例银行相关公开信息`}]}));
-  workflow.official=new OfficialInfoService(config,async()=>Response.json({rptCode:200,data:{docId:900000011,docClob:'<table><tr><th>当事人名称</th><th>行政处罚内容</th></tr><tr><td>示例银行</td><td>罚款50万元</td></tr></table>'}}));
+  workflow.search=new LenderSearchService({url:'https://search.example/mcp',timeout:1000},async()=>({content:[{type:'text',text:`[1] Title: 长川银行公告\nURL: ${url}\n[Text]: 长川银行相关公开信息`}]}));
+  workflow.official=new OfficialInfoService(config,async()=>Response.json({rptCode:200,data:{docId:900000011,docClob:'<table><tr><th>当事人名称</th><th>行政处罚内容</th></tr><tr><td>长川银行</td><td>罚款50万元</td></tr></table>'}}));
   let id='';const emit=(type:string,data:any)=>{if(type==='case.review')id=data.case_id;};
-  const original=facts();original.lender.name='示例银行';
+  const original=facts();original.lender.name='长川银行';
   const signal=new AbortController().signal;
   await workflow.execute({type:'case.start',request_id:'a',documents:[],manual_facts:original},signal,emit,()=>undefined);
   await workflow.execute({type:'case.confirm',request_id:'b',case_id:id,expected_revision:0,facts:original},signal,emit,()=>undefined);
@@ -70,7 +75,7 @@ test('public source search stays versioned and never mutates licensing facts or 
   await assert.rejects(workflow.execute({type:'lender.detail',request_id:'no-search',case_id:id,expected_revision:1,url},signal,emit,()=>undefined),{code:'SEARCH_REQUIRED'});
   await workflow.execute({type:'lender.search',request_id:'c',case_id:id,expected_revision:1},signal,emit,()=>undefined);
   assert.equal(record.facts.lender.licensed,null);assert.deepEqual(record.report!.rules,before);assert.equal(record.revision,1);
-  assert.equal(record.report!.public_source_search?.name,'示例银行');
+  assert.equal(record.report!.public_source_search?.name,'长川银行');
   assert.equal(record.lender_search?.license_determination,'not_performed');
   await assert.rejects(workflow.execute({type:'lender.detail',request_id:'foreign-source',case_id:id,expected_revision:1,url:url+'2'},signal,emit,()=>undefined),{code:'SOURCE_NOT_FOUND'});
   await assert.rejects(workflow.execute({type:'lender.detail',request_id:'stale-detail',case_id:id,expected_revision:0,url},signal,emit,()=>undefined),{code:'REVISION_CONFLICT'});
@@ -135,4 +140,119 @@ test('report accepts approved correction values directly and can also render cor
   const report = await generateReport(model, { facts: facts(), calculation: null, calculation_error: null, rules: [], evidence: [], corrections: [{ field: 'fees[0].amount', before: '50', after: '55' }] }, new AbortController().signal, () => {});
   assert.equal(calls, 1); assert.equal(report.generation.mode, 'ai'); assert.equal(report.generation.attempts, 1);
   assert.equal(report.narrative.summary, '服务费从50元改为55元。');
+});
+
+test('visual pages are transcribed in 4-page batches with a 12-page ceiling', () => {
+  // ≤4 页仍是单批：老路径的调用次数和耗时完全不变。
+  assert.deepEqual(batchVisualPages([1, 2, 3, 4]), [[1, 2, 3, 4]]);
+  assert.deepEqual(batchVisualPages([2, 5, 9]), [[2, 5, 9]]);
+  assert.deepEqual(batchVisualPages([]), []);
+  // 9 页切成 3 批，两批并发跑完再跑最后一批。
+  assert.deepEqual(batchVisualPages([1, 2, 3, 4, 5, 6, 7, 8, 9]), [[1, 2, 3, 4], [5, 6, 7, 8], [9]]);
+  // 单份材料最多转录 12 页，超出部分不再切批（保持 30 页 PDF 的解析成本不变）。
+  assert.deepEqual(batchVisualPages(Array.from({ length: 20 }, (_, index) => index + 1)), [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]);
+});
+
+test('pages skipped by the 12-page visual ceiling land in the report limitations', async () => {
+  // 第 13 页起不再送入转写（batchVisualPages 已锁 12 页上限），但报告必须自证这几页没核。
+  assert.deepEqual(batchVisualPages(Array.from({ length: 13 }, (_, index) => index + 1)).flat(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  workflow.model.json = async (system, content) => modelWriting(system, content);
+  let review: any, report: any;
+  const emit = (type: string, data: any) => { if (type === 'case.review') review = data; if (type === 'report.result') report = data.report; };
+  const signal = new AbortController().signal;
+  await workflow.execute(commandSchema.parse({ type: 'case.start', request_id: 'a', manual_facts: facts() }) as any, signal, emit, () => undefined);
+  workflow.get(review.case_id).omitted_visual_pages = [{
+    document_id: 'doc-scan', document_index: 1, total_visual_pages: 13,
+    transcribed_pages: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], omitted_pages: [13],
+  }];
+  await workflow.execute(commandSchema.parse({ type: 'case.confirm', request_id: 'b', case_id: review.case_id, expected_revision: 0, facts: facts() }) as any, signal, emit, () => undefined);
+  assert.equal(report.conclusion.information_incomplete, true);
+  assert.deepEqual(report.omitted_visual_pages[0].omitted_pages, [13]);
+  assert(report.narrative.limitations.some((item: string) => item.includes('第 13 页未纳入抽取与核查')), report.narrative.limitations.join(' / '));
+});
+
+test('page ranges are collapsed for display', () => {
+  assert.equal(formatPageRanges([13]), '13');
+  assert.equal(formatPageRanges([13, 14, 15, 17]), '13–15、17');
+  assert.equal(formatPageRanges([3, 1, 2, 9]), '1–3、9');
+  assert.deepEqual(omittedVisualPagesNotice([{ document_id: 'd', document_index: 2, total_visual_pages: 15, transcribed_pages: [1], omitted_pages: [14, 15] }]),
+    ['第 2 份材料第 14–15 页未纳入抽取与核查。请上传清晰版本，长扫描件可以拆分后再试。']);
+});
+
+test('a 13-page scanned PDF is truncated at page 12 and the skipped page is reported end to end', async (t) => {
+  // 现有用例是手工塞 omitted_visual_pages；这里走真实 parse_pdf，锁住 case.start 自己记录缺页的分支。
+  const dir = mkdtempSync(join(tmpdir(), 'mingshidaicha-scan-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pdf = join(dir, 'scan.pdf');
+  execFileSync(config.python, ['-c',
+    'import fitz, sys\ndoc = fitz.open()\nfor _ in range(13):\n    doc.new_page()\ndoc.save(sys.argv[1])', pdf]);
+
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  const batches: number[][] = [];
+  workflow.model.transcribe = async images => {
+    batches.push(images.map(image => image.page));
+    return images.map(image => ({ page: image.page, text: image.page === 2 ? '  ' : `第 ${image.page} 页扫描件：借款金额 10000 元，分 12 期还款。` }));
+  };
+  workflow.model.extract = async () => ({ facts: facts(), evidence: [], questions: [], conflicts: [] });
+  workflow.model.json = async (system, content) => modelWriting(system, content);
+
+  let review: any, report: any;
+  const emit = (type: string, data: any) => { if (type === 'case.review') review = data; if (type === 'report.result') report = data.report; };
+  const signal = new AbortController().signal;
+  const scanned = '00000000-0000-4000-8000-000000000013';
+  const document = (id: string) => id === scanned ? { path: pdf, mime: 'application/pdf' } : undefined;
+  await workflow.execute(commandSchema.parse({ type: 'case.start', request_id: 'a', documents: [{ document_id: scanned, role: 'contract' }] }) as any, signal, emit, document);
+
+  // 只把 1–12 页交给视觉模型，按 4 页一批切成 3 批，第 13 页不送。
+  assert.deepEqual(batches.map(batch => batch.length), [4, 4, 4]);
+  assert.deepEqual([...new Set(batches.flat())].sort((left, right) => left - right), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert(!batches.flat().includes(13));
+
+  await workflow.execute(commandSchema.parse({ type: 'case.confirm', request_id: 'b', case_id: review.case_id, expected_revision: 0, facts: facts() }) as any, signal, emit, document);
+  assert.deepEqual(report.omitted_visual_pages.map((item: any) => [item.document_index, item.omitted_pages]), [[1, [2, 13]]]);
+  assert.deepEqual(report.omitted_visual_pages[0].transcribed_pages, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.equal(report.conclusion.information_incomplete, true);
+  assert(report.narrative.limitations.some((item: string) => item.includes('第 2、13 页未纳入抽取与核查')), report.narrative.limitations.join(' / '));
+});
+
+test('an unreadable screenshot in a batch is reported against the right document', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mingshidaicha-images-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'screenshot.png');
+  execFileSync(config.python, ['-c', 'from PIL import Image\nimport sys\nImage.new("RGB", (20, 20), "white").save(sys.argv[1])', path]);
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  workflow.model.transcribe = async () => [{ page: 2, text: '[无法辨认]' }, { page: 1, text: '借款本金 10000 元。[无法辨认]' }];
+  const original = facts();
+  workflow.model.extract = async materials => {
+    assert.match(materials[0]!.pages[0]!.text, /借款本金/);
+    assert.equal(materials[1]!.pages[0]!.text, '');
+    return { facts: original, evidence: [], questions: [], conflicts: [] };
+  };
+  workflow.model.json = async (system, content) => modelWriting(system, content);
+  const signal = new AbortController().signal;
+  const ids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+  const document = () => ({ path, mime: 'image/png' });
+  let caseId = '';
+  await workflow.execute({ type: 'case.start', request_id: 'a', documents: ids.map(document_id => ({ document_id, role: 'contract' })) },
+    signal, (type, data: any) => { if (type === 'case.review') caseId = data.case_id; }, document);
+  await workflow.execute({ type: 'case.confirm', request_id: 'b', case_id: caseId, expected_revision: 0, facts: original }, signal, () => {}, document);
+
+  const report = workflow.get(caseId).report!;
+  assert.deepEqual(report.omitted_visual_pages, [{
+    document_id: ids[1], document_index: 2, total_visual_pages: 1,
+    transcribed_pages: [], omitted_pages: [1],
+  }]);
+  assert.equal(report.conclusion.partial, false);
+  assert.equal(report.conclusion.information_incomplete, true);
+  assert.match(report.narrative.limitations.join('\n'), /第 2 份材料第 1 页未纳入抽取与核查/);
+});
+
+test('contract keeps a total ceiling while per-type limits stay with the server', () => {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const parse = (count: number) => commandSchema.safeParse({ type: 'case.start', request_id: 'a', documents: Array.from({ length: count }, (_, index) => ({ document_id: id(index + 1), role: 'other' })) });
+  // 10 张截图是本次新增的能力；11~15 由服务端按“PDF 5 份 / 图片 10 张”分别拦截。
+  assert.equal(parse(10).success, true);
+  assert.equal(parse(15).success, true);
+  assert.equal(parse(16).success, false);
 });

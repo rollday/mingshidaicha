@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CaseState } from '../lib/case-client.ts';
 import { methodNames, money, percent } from '../lib/format.ts';
+import { comparisonMethodLabel } from '../../../shared/apr-comparison.ts';
 import { errorCopy } from '../lib/error-copy.ts';
 import type {
   Activity,
@@ -11,7 +12,7 @@ import type {
   ReportDraft,
   RuleResult,
 } from '../types/audit.ts';
-import { rulePresentation, summarizeRules } from '../../../shared/rule-policy.ts';
+import { ruleListGroups, rulePresentation, summarizeRules } from '../../../shared/rule-policy.ts';
 import { Button, Card, Tag, type Tone } from './base/index.tsx';
 
 const PAGE_TEXT_LIMIT = 8_000;
@@ -160,14 +161,14 @@ function CalculationPreview({ calculation }: { calculation: LoanResult | null })
     return <p className="text-sm text-mute">当前材料暂不足以完成借款成本计算。</p>;
   }
   const comparison = calculation.calculation.comparison;
-  const comparisonMethod = comparison.method_basis === 'assumed_simple' ? '按单利推定' : comparison.method_basis === 'unavailable' ? '口径待确认' : methodNames[comparison.method] ?? comparison.method;
+  const comparisonMethod = comparison.method_basis === 'unavailable' ? '口径待确认' : comparisonMethodLabel(comparison);
   const rows = [
     ['本金', money(calculation.summary.principal)],
     ['实际到账', money(calculation.summary.disbursed)],
     ['额外费用', money(calculation.summary.total_additional_fees)],
     ['借款成本（不含还本）', money(calculation.summary.total_cost)],
     ['预计实际支付', money(calculation.summary.total_payment)],
-    [`计算年化（${comparisonMethod}）`, percent(calculation.calculation.comparison.computed_apr)],
+    [`计算年化：${comparisonMethod}`, percent(calculation.calculation.comparison.computed_apr)],
   ] as const;
   return (
     <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -214,10 +215,16 @@ function RulePreview({ rules }: { rules: RuleResult[] }) {
 
 function RulePreviewDetails({ rules }: { rules: RuleResult[] }) {
   const { counts } = summarizeRules(rules);
+  const groups = ruleListGroups(rules);
+  const pendingDetail = [
+    `待核实 ${groups.substantive.length}`,
+    groups.missingDocument.length ? `需补传明示表 ${groups.missingDocument.length}` : null,
+    groups.notCovered.length ? `本次材料未覆盖 ${groups.notCovered.length}` : null,
+  ].filter(Boolean).join(' · ');
   return (
     <details className="rounded-md border border-line">
       <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-        规则检查（确认问题 {counts.confirmed_issues} · 待核实 {counts.pending_checks} · 阅读提示 {counts.advisory_hints} · 总项数 {rules.length}）
+        规则检查（确认问题 {counts.confirmed_issues} · {pendingDetail} · 阅读提示 {counts.advisory_hints} · 总项数 {rules.length}）
       </summary>
       <div className="max-h-96 overflow-y-auto px-4 pb-4">
         <RulePreview rules={rules} />

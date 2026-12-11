@@ -36,6 +36,43 @@ def fee_case(disbursed="20000", payment="913.69", included=()):
 
 
 class LoanPlanTests(unittest.TestCase):
+    def test_external_unspecified_fee_is_a_cost_floor_not_a_blocker(self):
+        case = facts()
+        case["fees"] = [{"id": "guarantee", "name": "委托担保费", "amount": None,
+                         "timing": "per_period", "included_in_cashflows": False,
+                         "contingent": False, "pricing_status": "external_unspecified",
+                         "payee": "某担保公司"}]
+        result = calculate_loan(case)
+        # 不阻断核算，单独列为未载明费用；基准年化等于不含该项的算法。
+        self.assertEqual(result["excluded_unspecified_fees"],
+                         [{"id": "guarantee", "name": "委托担保费", "payee": "某担保公司"}])
+        self.assertEqual(result["fee_ledger"][-1]["category"], "excluded_unspecified")
+        baseline = calculate_loan(facts())
+        self.assertEqual(result["summary"]["total_payment"], baseline["summary"]["total_payment"])
+        self.assertEqual(result["calculation"]["nominal_apr"], baseline["calculation"]["nominal_apr"])
+
+    def test_unpriced_fee_already_in_net_disbursement_does_not_make_total_a_floor(self):
+        case = facts(disbursed="9900")
+        case["fees"] = [{"id": "fee", "name": "服务费", "amount": None, "timing": "upfront",
+                         "included_in_cashflows": True, "contingent": False, "pricing_status": "external_unspecified"}]
+        unpriced = calculate_loan(case)
+        self.assertEqual(unpriced["excluded_unspecified_fees"], [])
+        self.assertEqual(unpriced["fee_totals"], [])
+
+        case["fees"][0].update(amount="100", pricing_status="stated")
+        priced = calculate_loan(case)
+        self.assertEqual(unpriced["summary"], priced["summary"])
+        self.assertEqual(unpriced["calculation"], priced["calculation"])
+
+    def test_generated_principal_and_interest_cannot_cover_an_unpriced_fee(self):
+        case = facts(period_payment=None)
+        case["fees"] = [{"id": "fee", "name": "服务费", "amount": None, "timing": "per_period",
+                         "included_in_cashflows": True, "contingent": False, "pricing_status": "external_unspecified"}]
+        self.assertEqual(calculate_loan(case)["excluded_unspecified_fees"][0]["id"], "fee")
+
+        case["loan"]["period_payment"] = "900"
+        self.assertEqual(calculate_loan(case)["excluded_unspecified_fees"], [])
+
     def test_ledger_reconciles_mixed_and_contingent_fees(self):
         case = fee_case(disbursed="19400", payment="1033.69", included=("upfront_a", "guarantee"))
         case["fees"].append({"id": "late", "name": "Late", "contingent": True})
@@ -284,6 +321,89 @@ class LoanPlanTests(unittest.TestCase):
         self.assertEqual(result["calculation"]["comparison"]["method"], "xirr")
         self.assertEqual(result["calculation"]["comparison"]["method_basis"], "explicit")
         self.assertEqual(result["calculation"]["comparison"]["disclosed_method"], "xirr")
+
+    def test_undisclosed_separate_fee_is_measured_against_the_bare_loan(self):
+        # objective: 表外另付费用要能被单独摘出来做同口径对照，而不是拿含费年化当“仅按本息”。
+        case = facts(period_payment="888.49", nominal_apr="0.12")
+        case["fees"] = [{"id": "service", "name": "服务费", "amount": "50", "timing": "per_period",
+                         "included_in_cashflows": False, "contingent": False, "in_disclosure": False}]
+        case["disclosure"] = {"quoted_apr": "0.12", "quoted_method": "nominal"}
+        result = calculate_loan(case)
+        self.assertAlmostEqual(float(Decimal(result["calculation"]["nominal_apr"]) * 100), 22.53, places=2)
+        saving = result["without_undisclosed_fees"]
+        self.assertIsNotNone(saving)
+        self.assertEqual(saving["method"], "nominal")
+        self.assertEqual(saving["fee_names"], ["服务费"])
+        self.assertEqual(saving["saving_total"], "600")
+        self.assertAlmostEqual(float(Decimal(saving["apr_with_fees"]) * 100), 22.53, places=2)
+        self.assertAlmostEqual(float(Decimal(saving["apr_without_fees"]) * 100), 12.00, places=2)
+
+        # 明示表里已列的另一笔另付费用不能被一并抹掉。
+        case["fees"].append({"id": "listed", "name": "明示手续费", "amount": "100", "timing": "upfront",
+                             "included_in_cashflows": False, "contingent": False, "in_disclosure": True})
+        guarded = calculate_loan(case)["without_undisclosed_fees"]
+        self.assertEqual(guarded["fee_names"], ["服务费"])
+        self.assertAlmostEqual(float(Decimal(guarded["apr_without_fees"]) * 100), 13.91, places=2)
+
+    def test_saving_comparison_follows_the_disclosed_convention(self):
+        # objective: 对照测算要和明示表同口径；复利口径的合同不能拿名义年化冒充。
+        case = facts(period_payment="888.49", nominal_apr="0.12")
+        case["fees"] = [{"id": "service", "name": "服务费", "amount": "50", "timing": "per_period",
+                         "included_in_cashflows": False, "contingent": False, "in_disclosure": False}]
+        case["disclosure"] = {"quoted_apr": "0.12", "quoted_method": "effective"}
+        saving = calculate_loan(case)["without_undisclosed_fees"]
+        self.assertEqual(saving["method"], "effective")
+        self.assertIsNotNone(saving["apr_with_fees"])
+        self.assertIsNotNone(saving["apr_without_fees"])
+        self.assertGreater(Decimal(saving["apr_with_fees"]), Decimal(saving["apr_without_fees"]))
+
+    def test_periodic_contract_with_start_date_rechecks_the_bound_after_xirr(self):
+        # objective: 定期口径 + 起始日这条真实分支也要在补算 xirr 后重做下界判定。
+        case = facts(principal="10000", disbursed="10000", term_periods=1,
+                     repay_method="bullet", period_payment="10100", nominal_apr=None,
+                     start_date="2025-02-01")
+        case["disclosure"] = {"quoted_apr": "0.135", "quoted_method": "unknown"}
+        calculation = calculate_loan(case)["calculation"]
+        self.assertTrue(calculation["xirr_apr"].startswith("0.1384"))
+        comparison = calculation["comparison"]
+        # 13.5% 落在 12.00%(单利/名义) 与 13.85%(按实际日期) 之间，属于灰区，不得升级为确认差异。
+        self.assertEqual(comparison["method_basis"], "assumed_simple")
+        self.assertEqual(comparison["status"], "provisional")
+
+    def test_dated_bound_needs_two_conventions_before_claiming_method_invariance(self):
+        # 按天计息且只算出 xirr：单一口径不能冒充“口径无关下界”，必须退回待确认，
+        # 但仍要如实记录本次到底算出了哪一种口径。
+        case = facts(principal="10000", disbursed="10000", term_periods=1,
+                     repay_method="schedule", period_payment=None, nominal_apr=None,
+                     start_date="2025-01-01")
+        case["repayments"] = [{"amount": "13000", "date": "2028-01-01"}]
+        case["disclosure"] = {"quoted_apr": "0.06", "quoted_method": "unknown"}
+        calculation = calculate_loan(case)["calculation"]
+        comparison = calculation["comparison"]
+        self.assertIsNotNone(calculation["xirr_apr"])
+        self.assertEqual(comparison["evaluated_methods"], ["xirr"])
+        self.assertEqual(comparison["method_basis"], "unavailable")
+        self.assertEqual(comparison["unavailable_reason"], "unconfirmed_disclosed_method")
+        self.assertEqual(comparison["status"], "unavailable")
+        self.assertIsNone(comparison["computed_apr"])
+        self.assertIsNone(comparison["exceeds_tolerance"])
+
+    def test_rollday_180_day_contract_reports_only_xirr_and_waits_for_method(self):
+        # rollday 复现：到账 1000 元，180 天后一次还 1100 元，标注 20.28%、口径未知。
+        case = facts(principal="1000", disbursed="1000", term_periods=1,
+                     repay_method="schedule", period_payment=None, nominal_apr=None,
+                     start_date="2026-01-01")
+        case["repayments"] = [{"amount": "1100", "date": "2026-06-30"}]
+        case["disclosure"] = {"quoted_apr": "0.2028", "quoted_method": "unknown"}
+        calculation = calculate_loan(case)["calculation"]
+        comparison = calculation["comparison"]
+        self.assertTrue(calculation["xirr_apr"].startswith("0.2132"))
+        self.assertEqual(comparison["evaluated_methods"], ["xirr"])
+        self.assertEqual(comparison["method_basis"], "unavailable")
+        self.assertEqual(comparison["unavailable_reason"], "unconfirmed_disclosed_method")
+        self.assertEqual(comparison["status"], "unavailable")
+        self.assertIsNone(comparison["exceeds_tolerance"])
+        self.assertIsNone(comparison["computed_apr"])
 
     def test_nine_public_calculation_examples_keep_expected_core_rates(self):
         cases = [

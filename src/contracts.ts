@@ -41,7 +41,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('audit.document'), request_id: requestId, document_id: z.string().uuid() }).strict(),
   z.object({ type: z.literal('task.cancel'), request_id: requestId }).strict(),
   z.object({ type: z.literal('case.start'), request_id: requestId,
-    documents: z.array(z.object({ document_id: z.string().uuid(), role: z.enum(['disclosure', 'contract', 'schedule', 'other']) }).strict()).max(5).default([]),
+    // PDF 最多 5 份、图片最多 10 张，由服务端按类型分别限制；此处只兜总量。
+    documents: z.array(z.object({ document_id: z.string().uuid(), role: z.enum(['disclosure', 'contract', 'schedule', 'other']) }).strict()).max(15).default([]),
     text: z.string().max(200000).optional(),
     context: z.object({ is_student: z.boolean().nullable().optional(), purpose: z.string().max(300).optional() }).strict().optional(),
     manual_facts: caseFactsSchema.optional(),

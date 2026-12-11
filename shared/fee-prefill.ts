@@ -5,15 +5,27 @@ export type FeePrefill = {
   treatment: 'in_period_payment' | 'deducted_from_disbursement' | 'separate_charge';
   rule_id: string; reason: string; evidence_ids: string[];
 };
+/** A model's own reading, shown only as a hint; it never fills the field. */
+export type FeeSuggestion = { fee_id: string; suggested_value: boolean; reason: string };
 const clean = (s: string) => s.normalize('NFKC').replace(/\s/g, '').replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?/g, n => n.replace(/,/g, ''));
 const feeName = (s: string) => clean(s).replace(/\((?:每期|每月|放款(?:日|时)一次性(?:扣费|扣除|收取)?)\)$/, '');
 const path = (s: string) => s.replace(/^facts\./, '');
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const num = '(\\d+(?:\\.\\d+)?)';
 const end = '(?:元|人民币|(?=[,，、;；。()（）]|$))';
-const total = '(?:每期|每月)(?:还款总额|还款合计|应还总额|应还合计|扣款总额|还款额|应还本息|本息|应还|还款)(?:为|[:：])?(?:人民币)?' + num + end;
-const receipt = '(?:实际到账(?:净额)?|到账净额|实收净额)(?:为|[:：])?' + num + end;
-const unsafe = /如果|假设|假定|示例|例如|举例|示范|示意|仅供|不适用|拟扣除|预计到账|将扣除|可能|若|除非|仅在/;
+const paymentWord = '(?:每期|每月)(?:还款总额|还款合计|应还总额|应还合计|扣款总额|还款额|应还本息|应偿还本息合计|应还本息合计|还本息|本息|应还|还款)';
+const total = paymentWord + '(?:为|[:：])?(?:人民币)?' + num + end;
+const receipt = '(?:实际到账(?:净额)?|到账净额|实收净额)(?:为|[:：])?(?:人民币|￥|¥)?' + num + end;
+// Only a hypothetical or inapplicable clause blocks a suggestion; a simulated
+// header line ("模拟材料，仅供测试") must not void the whole paragraph.
+const unsafe = /如果|假设|假定|举例说明|试算示例|示范案例|不适用|拟扣除|预计到账|将扣除|可能|若|除非|仅在/;
+const exampleMark = /示例|例如|举例|示范|示意|仅供/;
+const unsafeQuote = (text: string) => text.split(/[。；;\n]/).some(clause => {
+  if (unsafe.test(clause)) return true;
+  // An example marker in the same clause as the numbers, or a short "以上仅为
+  // 示意" tail, makes the quotation illustrative rather than contractual.
+  return exampleMark.test(clause) && (/\d/.test(clause) || clause.trim().length <= 12);
+});
 // The browser calls this while fields are being edited, before schema parsing.
 function validNumbers(facts: CaseFacts): boolean {
   const money = (n: unknown) => n === null || (typeof n === 'string' && n.length <= 80 && /^\d+(?:\.\d+)?$/.test(n));
@@ -52,7 +64,7 @@ const statedTotal = '(?:每月|每期)(?:还款总额|应还总额|应还合计|
 const breakdown = new RegExp(statedTotal + '(?:\\(其中|,其中):?([^。;；)]+?)(?=[)。;；]|$)', 'g');
 
 function boundFee(facts: CaseFacts, fee: CaseFacts['fees'][number], quote: string): BoundFee | undefined {
-  if (fee.contingent !== false || fee.amount === null || unsafe.test(quote)) return;
+  if (fee.contingent !== false || fee.amount === null || unsafeQuote(quote)) return;
   const name = feeName(fee.name);
   if (!name) return;
   const loan = facts.loan;
@@ -115,7 +127,7 @@ export function resolveFeeBreakdownConflicts(output: CaseExtraction): void {
     return quotes.some(quote => {
       const ownProof = boundFee(facts, fee, quote);
       if (ownProof?.base && ownProof.total) return !eq(ownProof.base, proof.base!) || !eq(ownProof.total, proof.total!);
-      if (unsafe.test(quote)) return true;
+      if (unsafeQuote(quote)) return true;
       const baseStatement = [...quote.matchAll(excludedFromBase(name, num))].find(item => !item[1] || eq(item[1]!, fee.amount!));
       if (baseStatement) return /不(?:包含|计入)|另(?:收|付|支付)/.test(quote.replace(baseStatement[0], ''));
       // A table's named, per-period fee row may repeat that the fee is included.
@@ -194,9 +206,9 @@ function arithmeticEvidence(facts: CaseFacts, evidence: Evidence[]): Evidence[] 
   const related = evidence.filter(e => path(e.field).startsWith('loan.'));
   // A1 is deliberately narrower than contractual calculation. Any negation,
   // exception or nonstandard rate context defeats this optional inference.
-  if (related.some(e => /不|未|非|禁止|不得|无须|无需|逾期|罚息|违约|综合|按季|季度|年度|半年|贴息|补贴|折扣|打折|减免|优惠|宽限|尾款|尾期|末期调整|等额本金|先息后本|到期一次|按年|不等额|按日|免息期|砍头息|平息|日利率|提前|返还|抵扣|(?:非|不是|并非|不采用|不按|不适用|不以).{0,6}(?:等额本息|月利率|年利率)|有效年利率|实际年利率|综合年利率/.test(clean(e.quote)) || unsafe.test(clean(e.quote)))) return null;
+  if (related.some(e => /不|未|非|禁止|不得|无须|无需|逾期|罚息|违约|按季|季度|年度|半年|贴息|补贴|折扣|打折|减免|优惠|宽限|尾款|尾期|末期调整|等额本金|先息后本|到期一次|按年|不等额|按日|免息期|砍头息|平息|日利率|提前|返还|抵扣|(?:非|不是|并非|不采用|不按|不适用|不以).{0,6}(?:等额本息|月利率|年利率)|有效年利率|实际年利率|综合年利率/.test(clean(e.quote)) || unsafeQuote(clean(e.quote)))) return null;
   const groups = [boundNumberEvidence(evidence, 'loan.principal', l.principal,
-      '(?:借款|贷款)?本金(?:金额)?(?:为|[:：])?' + num + end),
+      '(?:(?:借款|贷款)(?:本金|金额)|本金)(?:为|[:：])?(?:人民币|￥|¥)?' + num + end),
     boundNumberEvidence(evidence, 'loan.period_payment', l.period_payment, total),
     boundNumberEvidence(evidence, 'loan.term_periods', String(l.term_periods),
       '(?:共|总计|合计|(?:借款|贷款)?期限(?:为|[:：])?|分期(?:为|[:：])?|^)' + num + '(?:期|个月)'),
@@ -206,10 +218,10 @@ function arithmeticEvidence(facts: CaseFacts, evidence: Evidence[]): Evidence[] 
   if (groups[3]!.some(e => /每年(?!12期)\d+期|每周|按周|每季|按季|按年|每两个月/.test(clean(e.quote)))) return null;
   const rates = groups[5]!;
   if (rates.some(e => {
-    const matches = [...clean(e.quote).matchAll(/(月利率|年利率|名义年利率)(?:为|[:：])?(\d+(?:\.\d+)?)%/g)];
+    const matches = [...clean(e.quote).matchAll(/(月利率|年利率|名义年利率|名义年化(?:综合融资成本)?|年化利率)(?:为|[:：])?(\d+(?:\.\d+)?)%/g)];
     return !matches.length || matches.some(m => {
       const [n, scale] = decimal(m[2]!), [a, as] = decimal(l.nominal_apr!);
-      return n * BigInt(m[1] === '月利率' ? 12 : 1) * as !== a * scale * 100n;
+      return n * BigInt(/月利率/.test(m[1]!) ? 12 : 1) * as !== a * scale * 100n;
     });
   })) return null;
   if (groups.some(g => !g.length)) return null;
@@ -243,14 +255,14 @@ export function inferFeePrefills(facts: CaseFacts, evidence: Evidence[], conflic
     // veto its verified bindings.
     const relevant = evidence.filter(e => (path(e.field).startsWith(prefix + '.') && path(e.field) !== prefix + '.contingent') ||
       (loanFields.includes(path(e.field)) && clean(e.quote).includes(name)));
-    if (!relevant.length || relevant.some(e => unsafe.test(clean(e.quote)))) continue;
+    if (!relevant.length || relevant.some(e => unsafeQuote(clean(e.quote)))) continue;
     const positive: { e: Evidence; amounts: string[] }[] = [], negative: Evidence[] = [];
     let contradictory = false, unboundSeparate = false;
     const selected = fee.timing === 'upfront' ? facts.loan.disbursed : facts.loan.period_payment;
     if (selected === null || (fee.timing === 'per_period' && (facts.repayments.length || facts.loan.repay_method !== 'equal_installment'))) continue;
     const bindings = new Map(relevant.map(e => [e.id, boundFee(facts, fee, clean(e.quote))]));
     const boundTotals = [...bindings.values()].flatMap(binding => [binding?.base, binding?.total].filter(x => x !== undefined));
-    const feeToken = escape(name) + '(?:为|[:：])?' + num + '元';
+    const feeToken = escape(name) + '(?:的)?(?:收费)?(?:标准)?(?:的)?(?:为|[:：])?(?:每期|每月)?(?:人民币|￥|¥)?' + num + '元';
     for (const e of relevant) {
       const quote = clean(e.quote);
       const binding = bindings.get(e.id);
@@ -301,6 +313,11 @@ export function inferFeePrefills(facts: CaseFacts, evidence: Evidence[], conflic
         // An explicit total/base and an additional named component must occur
         // together. Merely using another collection channel is insufficient.
         for (const m of quote.matchAll(new RegExp(total + '[,，;；](?:在(?:该|上述)金额之外[,，]?)?(?:另行|另外|额外|另)(?:收取|扣收|支付|收|加)([^。；;]+)', 'g'))) {
+          if (eq(m[1]!, selected) && contains(components(m[2]!), name, fee.amount)) negative.push(e);
+        }
+        // "每期在上述888.49元还本息之外，另向某平台支付服务费50元" names the
+        // base as 本息 after the amount instead of inside the total pattern.
+        for (const m of quote.matchAll(new RegExp('(?:每期|每月)(?:在)?(?:上述|该|此)?' + num + '元?(?:的)?(?:还)?本息(?:之外|以外)[,，]?(?:另行|另外|额外|另)(?:向[^,，。；;]{1,24})?(?:支付|收取|扣收|收|付)([^。；;]+)', 'g'))) {
           if (eq(m[1]!, selected) && contains(components(m[2]!), name, fee.amount)) negative.push(e);
         }
       } else {

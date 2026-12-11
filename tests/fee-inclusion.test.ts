@@ -189,11 +189,11 @@ test('extracted upfront inclusion preserves equivalent Python cashflows', async 
   const separate = structuredClone(included);
   separate.loan.disbursed = '20000';
   separate.fees.forEach(fee => { fee.included_in_cashflows = false; });
-  const process = spawnSync('.venv/bin/python', ['-c',
+  const pythonRun = spawnSync(process.env.PYTHON_BIN ?? '.venv/bin/python', ['-c',
     'import json,sys\nfrom python.loan_plan import calculate_loan\na,b=map(calculate_loan,json.load(sys.stdin))\nassert a["calculation"]["cashflows"]==b["calculation"]["cashflows"]\nassert a["summary"]["total_cost"]==b["summary"]["total_cost"]\nprint("equivalent")'],
   { input: JSON.stringify([included, separate]), encoding: 'utf8' });
-  assert.equal(process.status, 0, process.stderr || process.error?.message || 'Python process did not complete');
-  assert.match(process.stdout, /equivalent/);
+  assert.equal(pythonRun.status, 0, pythonRun.stderr || pythonRun.error?.message || 'Python process did not complete');
+  assert.match(pythonRun.stdout, /equivalent/);
 });
 
 test('ambiguous extraction blocks Python until user confirms additional recurring fees', async () => {
@@ -214,9 +214,9 @@ test('ambiguous extraction blocks Python until user confirms additional recurrin
   }
   const extracted = (await extract(output)).facts;
   assert.deepEqual(extracted.fees.map(fee => fee.included_in_cashflows), [false, false, false, null, null]);
-  const process = spawnSync('.venv/bin/python', ['-c',
+  const pythonRun = spawnSync(process.env.PYTHON_BIN ?? '.venv/bin/python', ['-c',
     'import json,sys\nfrom decimal import Decimal\nfrom python.loan_plan import calculate_loan\nfrom python.calculation import CalculationError\nf=json.load(sys.stdin)\ntry:\n calculate_loan(f)\nexcept CalculationError as e:\n assert "fees[3].included_in_cashflows" in e.details["fields"]\nelse:\n raise AssertionError("ambiguous fees must block calculation")\nfor fee in f["fees"]: fee["included_in_cashflows"]=False\nr=calculate_loan(f)\nassert abs(Decimal(r["calculation"]["nominal_apr"])-Decimal("0.36739117")) < Decimal("0.00000001")\nassert r["calculation"]["cashflows"][0]["amount"]=="18871"\nprint("confirmed")'],
   { input: JSON.stringify(extracted), encoding: 'utf8' });
-  assert.equal(process.status, 0, process.stderr || process.error?.message || 'Python process did not complete');
-  assert.match(process.stdout, /confirmed/);
+  assert.equal(pythonRun.status, 0, pythonRun.stderr || pythonRun.error?.message || 'Python process did not complete');
+  assert.match(pythonRun.stdout, /confirmed/);
 });
