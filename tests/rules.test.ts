@@ -257,6 +257,19 @@ test('R02 never confirms a gap while an unpriced normal fee is still outside the
   assert.match(row.reason, /成本下限/);
 });
 
+test('an unpriced fee already included in the cash flows leaves the rate comparison usable', () => {
+  const facts: CaseFacts = {
+    ...baseFacts,
+    fees: [{ id: 'service', name: '服务费', amount: null, timing: 'upfront', period: null,
+      payee: null, payee_type: 'platform', in_disclosure: null, included_in_cashflows: true,
+      included_in_disclosed_cost: null, contingent: false, pricing_status: 'external_unspecified' }],
+  };
+  const rows = run(facts);
+  assert.equal(byId(rows, 'R02').status, 'not_triggered');
+  assert.equal(byId(rows, 'R01').status, 'insufficient_data');
+  assert.equal(byId(rows, 'R03').status, 'insufficient_data');
+});
+
 test('R02 names only the conventions that were actually recomputed', () => {
   const bound = loanResult(true);
   bound.calculation.comparison = {

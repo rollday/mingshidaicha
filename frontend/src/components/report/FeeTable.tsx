@@ -42,12 +42,13 @@ const prefillRuleLabels: Record<string, string> = {
 };
 const prefillRuleLabel = (ruleId: string) => prefillRuleLabels[ruleId] ?? '按原文摘录推定';
 
-function feeAccountingLabel(fee: CaseFacts['fees'][number]): string {
+function feeAccountingLabel(fee: CaseFacts['fees'][number], excluded: boolean): string {
   if (fee.contingent === true) return '或有费用，不计入常规成本';
   if (fee.contingent === null) return '费用发生条件待确认';
   if (fee.included_in_cashflows === null) return '计入方式待确认';
-  if (fee.included_in_cashflows === false) return '另计入现金流';
-  if (fee.timing === 'unknown') return '计入位置待确认';
+  if (fee.included_in_cashflows === false) return isExternalUnspecifiedFee(fee) ? '另收，金额未纳入本次核算' : '另计入现金流';
+  if (excluded) return '约定含在还款中，暂未算入估算金额';
+  if (fee.timing === 'unknown') return '已计入，具体位置待确认';
   return fee.timing === 'upfront' || (fee.timing === 'specific_period' && fee.period === 0)
     ? '已在到账净额中扣除（不重复扣款）'
     : '已含在还款额中（不重复加收）';
@@ -144,6 +145,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
   const loan = report.facts.loan;
   const termPeriods = loan.term_periods;
   const totals = new Map((report.calculation?.fee_totals ?? []).map((item) => [item.id, item]));
+  const excludedIds = new Set(report.calculation?.excluded_unspecified_fees?.map(fee => fee.id));
   const regular = report.facts.fees.filter((fee) => fee.contingent === false);
   const unknown = report.facts.fees.filter((fee) => fee.contingent === null);
   const contingent = report.facts.fees.filter((fee) => fee.contingent === true);
@@ -161,7 +163,9 @@ export function FeeTable({ report }: { report: AuditReport }) {
   const deductedFromDisbursement = ledger.length
     ? ledger.filter((item) => item.category === 'deducted_from_disbursement')
     : [];
-  const allIncludedAmountsKnown = includedInRepayment.every((amount) => amount !== null);
+  const unknownRepaymentFee = regular.some(fee => fee.included_in_cashflows === true && fee.amount === null
+    && fee.timing !== 'upfront' && !(fee.timing === 'specific_period' && fee.period === 0) && !excludedIds.has(fee.id));
+  const allIncludedAmountsKnown = !unknownRepaymentFee && includedInRepayment.every((amount) => amount !== null);
   const includedTotal = allIncludedAmountsKnown ? decimalSum(includedInRepayment) : null;
   const interest = summary && allIncludedAmountsKnown ? decimalSub(decimalSub(summary.total_repayment, summary.principal), includedTotal ?? '0') : null;
   const deductedTotal = decimalSum(deductedFromDisbursement.map((item) => item.total));
@@ -213,7 +217,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
     const totalView = feeTotalView(fee, totals, termPeriods);
     const externalUnspecified = isExternalUnspecifiedFee(fee);
     const totalLabel = externalUnspecified
-      ? '未计入，真实成本更高'
+      ? '未载明（见关联协议）'
       : fee.contingent === true
         ? '或有费用，单独列示'
         : fee.contingent === null
@@ -223,7 +227,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
       name: <span className="flex flex-wrap items-center gap-2">{fee.name}{externalUnspecified ? <Tag tone="amber">未载明金额</Tag> : null}{fee.contingent === true ? <Tag tone="amber">或有费用</Tag> : null}</span>,
       amount: externalUnspecified ? <span className="text-amber">未载明（见关联协议）</span> : fee.amount === null ? '待确认' : money(fee.amount),
       total: totalLabel,
-      accounting: feeAccountingLabel(fee),
+      accounting: feeAccountingLabel(fee, excludedIds.has(fee.id)),
       payee: <span>{fee.payee ?? '主体待确认'}<span className="ml-1 text-xs text-mute">· {payeeNames[fee.payee_type]}</span></span>,
       disclosure: disclosureTag(fee.in_disclosure, feeEvidence(fee.id, report.facts, report.evidence), feeAnchor(fee)),
     };
@@ -403,7 +407,7 @@ function FeeGroup({
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
             <dt className="text-mute">单次金额</dt><dd className="text-right num">{fee.amount === null ? (externalUnspecified ? '未载明（见关联协议）' : '待确认') : money(fee.amount)}</dd>
             <dt className="text-mute">核算合计</dt><dd className="text-right num">{totalLabel}</dd>
-            <dt className="text-mute">费用计入方式</dt><dd className="text-right">{externalUnspecified ? '随另签协议约定，本次未载明' : feeAccountingLabel(fee)}</dd>
+            <dt className="text-mute">费用计入方式</dt><dd className="text-right">{feeAccountingLabel(fee, report.calculation?.excluded_unspecified_fees?.some(item => item.id === fee.id) ?? false)}</dd>
             <dt className="text-mute">收取主体</dt><dd className="text-right">{fee.payee ?? '主体待确认'} · {payeeNames[fee.payee_type]}</dd>
             <dt className="text-mute">明示表依据</dt><dd className="text-right">{disclosureTag(fee.in_disclosure, feeEvidence(fee.id, report.facts, report.evidence), `fee-evidence-${report.facts.fees.indexOf(fee)}`)}</dd>
           </dl>

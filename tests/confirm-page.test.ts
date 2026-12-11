@@ -53,6 +53,12 @@ test('a fee priced only in a separate agreement is submittable and explained as 
   const verdict = feeVerdict(facts.fees[0]!, facts);
   assert.match(verdict.sentence, /另行签署的协议/);
   assert.match(verdict.detail, /成本下界/);
+
+  facts.fees[0]!.included_in_cashflows = true;
+  const includedVerdict = feeVerdict(facts.fees[0]!, facts);
+  assert.equal(includedVerdict.tone, 'included');
+  assert.match(includedVerdict.detail, /已包含/);
+  assert.doesNotMatch(includedVerdict.detail, /成本下界/);
 });
 
 test('a separately priced fee does not nag for timing or inclusion it cannot know yet', () => {

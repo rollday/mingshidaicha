@@ -9,7 +9,7 @@ import { AppError } from './errors.ts';
 import { CaseModel } from './case-model.ts';
 import { runPython } from './python.ts';
 import { evaluateRules } from './rules.ts';
-import { displayDecimal, generateReport, type AuditReport, type Correction } from './report.ts';
+import { displayDecimal, generateReport, omittedVisualPagesNotice, type AuditReport, type Correction } from './report.ts';
 import { LenderSearchService, type LenderSearchResult } from './lender-search.ts';
 import {OfficialInfoService} from './official-info.ts';
 import type {Activity} from '../shared/progress.ts';
@@ -31,6 +31,11 @@ export function batchVisualPages(pages: number[]): number[][] {
   }
   return batches;
 }
+
+function readableTranscription(text: string): string {
+  return /^(?:\s|\[无法辨认\]|【无法辨认】)*$/.test(text) ? '' : text;
+}
+
 type CaseRecord = {
   id: string; revision: number; status: 'review' | 'completed'; original: CaseFacts; facts: CaseFacts;
   extraction: CaseExtraction; materials: SourceMaterial[];
@@ -38,7 +43,7 @@ type CaseRecord = {
   manual_fee_ids: Set<string>;
   history: { revision: number; confirmed_at: string; changes: Correction[] }[];
   report: AuditReport | null;
-  /** 超出图像识别上限、本次没有核到的扫描页：换版本重算时必须原样带进报告。 */
+  /** 本次未核到的图像页，重算时仍带进报告。 */
   omitted_visual_pages: OmittedVisualPages[];
   lender_search: LenderSearchResult | null;
   activities:Activity[];
@@ -131,7 +136,7 @@ export class CaseWorkflow {
       if (command.manual_facts && (command.documents.length || command.text)) throw new AppError('AMBIGUOUS_INPUT', '手工录入与模型抽取应分别提交。');
       const materials: SourceMaterial[] = [];
       const seen = new Set<string>();
-      const prepared = new Map<string, { pages: { page: number; text: string }[]; vision: boolean }>();
+      const prepared = new Map<string, { pages: SourceMaterial['pages']; visualPages: number[] }>();
       const omittedVisual: OmittedVisualPages[] = [];
       const pendingImages: { id: string; path: string }[] = [];
       for (const [documentIndex,item] of command.documents.entries()) {
@@ -148,19 +153,10 @@ export class CaseWorkflow {
           visualPages = pages.filter(p => !p.text.trim()).map(p => p.page);
           emit('document.parsed', { document_id: item.document_id, ...parsed });
           log('parse_pdf','completed',`PDF 原文读取完成，共 ${pages.length} 页`,{document_id:item.document_id});
-          if (visualPages.length > VISUAL_PAGE_LIMIT) {
-            omittedVisual.push({
-              document_id: item.document_id, document_index: documentIndex + 1,
-              total_visual_pages: visualPages.length,
-              transcribed_pages: visualPages.slice(0, VISUAL_PAGE_LIMIT),
-              omitted_pages: visualPages.slice(VISUAL_PAGE_LIMIT),
-            });
-            log('read_images', 'warning', `这份扫描件有 ${visualPages.length} 页需要识别，本次只转录前 ${VISUAL_PAGE_LIMIT} 页，其余请补传或有空时分开核查。`, { document_id: item.document_id });
-          }
         } else {
           // 独立截图先排队，全部材料读完后跨文档合批发给视觉模型，避免 10 张图串行等待。
           pendingImages.push({ id: item.document_id, path: stored.path });
-          prepared.set(item.document_id, { pages: [], vision: true });
+          prepared.set(item.document_id, { pages: [], visualPages: [1] });
           continue;
         }
         if (visualPages.length) {
@@ -175,15 +171,16 @@ export class CaseWorkflow {
               const visual = await runPython(this.settings, 'prepare_visual', { path: stored.path, pages: pagesBatch, max_pages: pagesBatch.length }, signal) as { images: { page: number; data: string }[] };
               return this.model.transcribe(visual.images, signal, progress('read_images'));
             }));
-            for (const pages of results) transcribed.push(...pages);
+            for (const pages of results) {
+              transcribed.push(...pages.map(page => ({ ...page, text: readableTranscription(page.text) })));
+            }
           }
-          transcribed.sort((a, b) => a.page - b.page);
-          log('read_images','completed',`已转录 ${transcribed.length} 页图片文字，金额仍需对照原图核对`,{document_id:item.document_id});
+          log('read_images','completed',`已从 ${transcribed.filter(page => page.text).length} 页图片中读出文字，金额仍需对照原图核对`,{document_id:item.document_id});
           const textPages = new Map(pages.map(p => [p.page, p]));
           for (const page of transcribed) textPages.set(page.page, page);
           pages = [...textPages.values()].sort((a, b) => a.page - b.page);
         }
-        prepared.set(item.document_id, { pages, vision: visualPages.length > 0 });
+        prepared.set(item.document_id, { pages, visualPages });
       }
       if (pendingImages.length) {
         emit('task.progress', { stage: 'read_images', document_id: pendingImages[0]!.id });
@@ -206,21 +203,35 @@ export class CaseWorkflow {
             // 批内用虚拟页号 1..k 送给模型，再按顺序映射回各自的第 1 页。
             const transcribed = await this.model.transcribe(
               usable.map((item, page) => ({ page: page + 1, data: item.data })), signal, progress('read_images'));
+            let readable = 0;
             for (const page of transcribed) {
               const owner = usable[page.page - 1];
               if (!owner) continue;
-              prepared.set(owner.id, { pages: [{ page: 1, text: page.text }], vision: true });
+              const text = readableTranscription(page.text);
+              if (text) readable++;
+              prepared.set(owner.id, { pages: [{ page: 1, text }], visualPages: [1] });
             }
-            log('read_images','completed',`已转录 ${usable.length} 张截图文字，金额仍需对照原图核对`,{document_id:usable[0]!.id});
+            log('read_images','completed',`已从 ${readable} 张截图中读出文字，金额仍需对照原图核对`,{document_id:usable[0]!.id});
           }));
         }
-        const withText = [...prepared.values()].filter(item => item.vision && (item.pages.length === 0 || item.pages.every(page => !page.text.trim()))).length;
-        if (withText) log('read_images', 'warning', `有 ${withText} 张截图没识别出文字，请对照原图核对或换清晰一点的截图。`);
       }
       // 按用户提交顺序拼回，页序在各自材料内已经排好。
-      for (const item of command.documents) {
+      for (const [index, item] of command.documents.entries()) {
         const entry = prepared.get(item.document_id);
-        if (entry) materials.push({ id: item.document_id, role: item.role, pages: entry.pages, vision: entry.vision });
+        if (!entry) continue;
+        materials.push({ id: item.document_id, role: item.role, pages: entry.pages, vision: entry.visualPages.length > 0 });
+        if (!entry.visualPages.length) continue;
+        const readablePages = new Set(entry.pages.filter(page => page.text.trim()).map(page => page.page));
+        const omitted = entry.visualPages.filter(page => !readablePages.has(page));
+        if (!omitted.length) continue;
+        const coverage = {
+          document_id: item.document_id, document_index: index + 1,
+          total_visual_pages: entry.visualPages.length,
+          transcribed_pages: entry.visualPages.filter(page => readablePages.has(page)),
+          omitted_pages: omitted,
+        };
+        omittedVisual.push(coverage);
+        log('read_images', 'warning', omittedVisualPagesNotice([coverage])[0]!, { document_id: item.document_id });
       }
       if (command.text?.trim()) materials.push({ id: 'text', role: 'other', pages: [{ page: 1, text: command.text }] });
       if (materials.reduce((n, m) => n + m.pages.reduce((a, p) => a + p.text.length, 0), 0) > 200000) throw new AppError('DOCUMENT_TOO_LONG', '合并后的材料过长，请拆分。', 413);
@@ -305,7 +316,8 @@ export class CaseWorkflow {
       emit('case.calculation_unavailable', { case_id: record.id, ...calculationError, missing_fields: missing });
     }
     checkpoint();
-    log('calculate',calculation?'completed':'warning',calculation?`核算完成：预计实际支付 ${displayDecimal(calculation.summary.total_payment)} 元，其中借款成本（不含还本）${displayDecimal(calculation.summary.total_cost)} 元`:'现有材料不足以完成核算，后续只展示已知事实与待补充项',{},'analysis');
+    const paymentLabel = calculation?.excluded_unspecified_fees?.length ? '已知支付合计' : '预计实际支付';
+    log('calculate',calculation?'completed':'warning',calculation?`核算完成：${paymentLabel} ${displayDecimal(calculation.summary.total_payment)} 元，其中借款成本（不含还本）${displayDecimal(calculation.summary.total_cost)} 元`:'现有材料不足以完成核算，后续只展示已知事实与待补充项',{},'analysis');
     emit('task.progress', { stage: 'check_rules' });
     const reportEvidence = remapFeeEvidence(record.extraction.evidence, record.original, record.facts);
     const rules = evaluateRules(record.facts, calculation, reportEvidence);
@@ -329,7 +341,7 @@ export class CaseWorkflow {
     report.public_source_search = record.lender_search;
     log('write_report','completed',report.generation.mode==='ai'?'报告已完成金额占位符与规则引用校验':'已生成确定性模板报告');
     report.processing_activity=[...record.activities];
-    if (report.generation.mode === 'template') emit('report.warning', { case_id: record.id, code: report.generation.error_code, message: 'AI 概要未通过内容校验，已改用规则结果生成概要；费用计算和规则核查结果完整。' });
+    if (report.generation.error_code) emit('report.warning', { case_id: record.id, code: report.generation.error_code, message: 'AI 概要暂不可用，当前概要由规则核查结果生成。' });
     emit('report.result', { case_id: record.id, revision: record.revision, report });
   }
 }

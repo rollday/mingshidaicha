@@ -57,7 +57,7 @@ export const caseExtractionSchema = z.object({
 // never accepted as model-authored evidence.
 export type CaseExtraction = z.infer<typeof caseExtractionSchema> & { fee_prefills?: FeePrefill[]; fee_suggestions?: FeeSuggestion[] };
 export type SourceMaterial = { id: string; role: 'disclosure' | 'contract' | 'schedule' | 'other'; pages: { page: number; text: string }[]; vision?: boolean };
-/** 扫描件页数超过图像识别上限时，被跳过的页码：报告必须自证“这几页没核”。 */
+/** 扫描件或截图中本次跳过、或未能读出文字的图像页。 */
 export type OmittedVisualPages = {
   document_id: string; document_index: number; total_visual_pages: number;
   transcribed_pages: number[]; omitted_pages: number[];

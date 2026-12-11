@@ -177,7 +177,7 @@ test('page ranges are collapsed for display', () => {
   assert.equal(formatPageRanges([13, 14, 15, 17]), '13–15、17');
   assert.equal(formatPageRanges([3, 1, 2, 9]), '1–3、9');
   assert.deepEqual(omittedVisualPagesNotice([{ document_id: 'd', document_index: 2, total_visual_pages: 15, transcribed_pages: [1], omitted_pages: [14, 15] }]),
-    ['第 2 份扫描材料共 15 页需图像识别，本次仅识别前 1 页，第 14–15 页未纳入抽取与核查；请补传剩余页面或拆分后复核。']);
+    ['第 2 份材料第 14–15 页未纳入抽取与核查。请上传清晰版本，长扫描件可以拆分后再试。']);
 });
 
 test('a 13-page scanned PDF is truncated at page 12 and the skipped page is reported end to end', async (t) => {
@@ -192,7 +192,7 @@ test('a 13-page scanned PDF is truncated at page 12 and the skipped page is repo
   const batches: number[][] = [];
   workflow.model.transcribe = async images => {
     batches.push(images.map(image => image.page));
-    return images.map(image => ({ page: image.page, text: `第 ${image.page} 页扫描件：借款金额 10000 元，分 12 期还款。` }));
+    return images.map(image => ({ page: image.page, text: image.page === 2 ? '  ' : `第 ${image.page} 页扫描件：借款金额 10000 元，分 12 期还款。` }));
   };
   workflow.model.extract = async () => ({ facts: facts(), evidence: [], questions: [], conflicts: [] });
   workflow.model.json = async (system, content) => modelWriting(system, content);
@@ -210,9 +210,42 @@ test('a 13-page scanned PDF is truncated at page 12 and the skipped page is repo
   assert(!batches.flat().includes(13));
 
   await workflow.execute(commandSchema.parse({ type: 'case.confirm', request_id: 'b', case_id: review.case_id, expected_revision: 0, facts: facts() }) as any, signal, emit, document);
-  assert.deepEqual(report.omitted_visual_pages.map((item: any) => [item.document_index, item.omitted_pages]), [[1, [13]]]);
+  assert.deepEqual(report.omitted_visual_pages.map((item: any) => [item.document_index, item.omitted_pages]), [[1, [2, 13]]]);
+  assert.deepEqual(report.omitted_visual_pages[0].transcribed_pages, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   assert.equal(report.conclusion.information_incomplete, true);
-  assert(report.narrative.limitations.some((item: string) => item.includes('第 13 页未纳入抽取与核查')), report.narrative.limitations.join(' / '));
+  assert(report.narrative.limitations.some((item: string) => item.includes('第 2、13 页未纳入抽取与核查')), report.narrative.limitations.join(' / '));
+});
+
+test('an unreadable screenshot in a batch is reported against the right document', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mingshidaicha-images-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'screenshot.png');
+  execFileSync(config.python, ['-c', 'from PIL import Image\nimport sys\nImage.new("RGB", (20, 20), "white").save(sys.argv[1])', path]);
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  workflow.model.transcribe = async () => [{ page: 2, text: '[无法辨认]' }, { page: 1, text: '借款本金 10000 元。[无法辨认]' }];
+  const original = facts();
+  workflow.model.extract = async materials => {
+    assert.match(materials[0]!.pages[0]!.text, /借款本金/);
+    assert.equal(materials[1]!.pages[0]!.text, '');
+    return { facts: original, evidence: [], questions: [], conflicts: [] };
+  };
+  workflow.model.json = async (system, content) => modelWriting(system, content);
+  const signal = new AbortController().signal;
+  const ids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+  const document = () => ({ path, mime: 'image/png' });
+  let caseId = '';
+  await workflow.execute({ type: 'case.start', request_id: 'a', documents: ids.map(document_id => ({ document_id, role: 'contract' })) },
+    signal, (type, data: any) => { if (type === 'case.review') caseId = data.case_id; }, document);
+  await workflow.execute({ type: 'case.confirm', request_id: 'b', case_id: caseId, expected_revision: 0, facts: original }, signal, () => {}, document);
+
+  const report = workflow.get(caseId).report!;
+  assert.deepEqual(report.omitted_visual_pages, [{
+    document_id: ids[1], document_index: 2, total_visual_pages: 1,
+    transcribed_pages: [], omitted_pages: [1],
+  }]);
+  assert.equal(report.conclusion.partial, false);
+  assert.equal(report.conclusion.information_incomplete, true);
+  assert.match(report.narrative.limitations.join('\n'), /第 2 份材料第 1 页未纳入抽取与核查/);
 });
 
 test('contract keeps a total ceiling while per-type limits stay with the server', () => {

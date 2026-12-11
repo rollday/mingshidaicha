@@ -66,7 +66,7 @@ export default function Report({
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="font-serif text-display font-bold">{report.title}</h1>
             {report.generation.mode === 'template' ? (
-              <span title={report.generation.error_code ?? 'AI 概要未通过校验，已改用规则结果生成'}>
+              <span title={report.generation.error_code ?? '概要根据规则核查结果生成'}>
                 <span className="rounded-full bg-canvas px-3 py-1 text-xs text-mute">规则概要</span>
               </span>
             ) : null}

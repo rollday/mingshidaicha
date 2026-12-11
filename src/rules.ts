@@ -144,14 +144,14 @@ export function evaluateRules(
   const invariantBound = comparison?.method_basis === 'method_invariant_bound';
   const exceeds = status === 'complete' ? comparison?.exceeds_tolerance : null;
   // 有未载明金额的正常费用时，重算只覆盖已知现金流：既不能说“一致”，也不能说“已确认差异”。
-  const excludedUnspecifiedNames = (resultValue?.excluded_unspecified_fees?.length
-    ? resultValue.excluded_unspecified_fees.map(fee => fee.name)
-    : externalUnspecified.map(fee => fee.name)).filter(Boolean).slice(0, 3);
-  const hasExcludedUnspecified = (resultValue?.excluded_unspecified_fees?.length ?? 0) > 0 || externalUnspecified.length > 0;
+  const excludedUnspecified = resultValue?.excluded_unspecified_fees?.length
+    ? resultValue.excluded_unspecified_fees
+    : externalUnspecified.filter(fee => fee.included_in_cashflows !== true);
   const evaluatedNames = evaluatedMethodNames(comparison, resultValue?.calculation).join('、');
-  if (hasExcludedUnspecified) {
+  if (excludedUnspecified.length) {
+    const names = excludedUnspecified.slice(0, 3).map(fee => fee.name).join('、');
     push('R02', 'insufficient_data',
-      `合同另有未载明金额的正常费用（${excludedUnspecifiedNames.join('、')}）未纳入重算，当前结果仅反映已知现金流的成本下限；年化是否存在差异需补齐该费用标准后再判定。`,
+      `合同另有未载明金额的正常费用（${names}）未纳入重算，当前结果仅反映已知现金流的成本下限；年化是否存在差异需补齐该费用标准后再判定。`,
       '索取另行签署的收费协议，补齐收费标准与收取方式后重新核对年化。', disclosureFields, 'substantive');
   } else {
     push('R02', exceeds === true ? 'triggered' : exceeds === false ? 'not_triggered' : 'insufficient_data',

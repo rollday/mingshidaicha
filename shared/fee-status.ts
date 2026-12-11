@@ -4,7 +4,7 @@
  */
 export type PricedFee = { amount?: string | null; pricing_status?: string | null };
 
-/** 合同已约定收费、但金额写在另行签署的协议里：只作成本下界，等待确认的不是“能不能算”。 */
+/** 合同已约定收费，但当前材料未载明金额。计入方式由 included_in_cashflows 单独说明。 */
 export function isExternalUnspecifiedFee(fee: PricedFee): boolean {
   return fee.pricing_status === 'external_unspecified' && (fee.amount ?? null) === null;
 }

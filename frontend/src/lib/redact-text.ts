@@ -13,7 +13,7 @@ const PHONE = /(?<![0-9A-Za-z.])((?:\+?86[ \t-]?)?(?:1[3-9]\d{9}|1[3-9]\d([ \t-]
 const CARD = /(?<![0-9A-Za-z.])((?:\d{16,19})|(?:\d{4}[ \t-]\d{4}[ \t-]\d{4}[ \t-]\d{4}(?:[ \t-]\d{1,3})?))(?![0-9A-Za-z.])/g;
 
 /** 合同号/订单号这类业务编号是纯数字很正常，不是银行卡号，不该被整段吃掉。 */
-const REFERENCE_TAIL = /(?:合同|协议|借款|贷款|借据|业务|申请|放款|订单|交易|流水|凭证|保单|担保|项目|案件)(?:编?号|单号)\s*[:：#]?\s*$/;
+const REFERENCE_TAIL = /(?:合同|协议|借款|贷款|借据|业务|申请|放款|订单|交易|流水|凭证|保单|担保|项目|案件)(?:编?号|单号)\s*(?:为|是)?\s*[:：#]?\s*$/;
 
 function isNonCardReference(text: string, offset: number): boolean {
   const line = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset);

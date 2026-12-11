@@ -23,9 +23,13 @@ export function feeVerdict(fee: Fee, facts: CaseFacts, suggestion?: FeePrefill):
     return { tone: 'included', sentence: '这笔只在逾期、违约等情况下才产生，不参与年化计算。', detail: '不算进正常还款，保留在报告里说明即可。' };
   }
   if (isExternalUnspecifiedFee(fee)) {
+    const sentence = '合同约定了这项收费，但金额写在另行签署的协议里，本次材料没有数字。';
+    if (fee.included_in_cashflows === true) {
+      return { tone: 'included', sentence, detail: '按目前确认的信息，已包含在到账额或还款安排中。可补齐实际到账和还款金额，并索取协议核对这笔费用。' };
+    }
     return {
       tone: 'unknown',
-      sentence: '合同约定了这项收费，但金额写在另行签署的协议里，本次材料没有数字。',
+      sentence,
       detail: '按不含这项计算，得到的是成本下界；报告会醒目标注，签字前务必索要那份协议补充核查。',
     };
   }
@@ -68,7 +72,7 @@ export function feeGaps(facts: CaseFacts): string[] {
     if ((!name || name === '待确认费用') && fee.amount === null && fee.timing === 'unknown') return;
     if (fee.contingent === null) { gaps.push(`${label}还没选“是否只在违约等情况下产生”。`); return; }
     if (fee.contingent) return;
-    // 已确认“另行签署协议、本次未载明金额”的费用不逼用户补金额；收费时间和计入方式同样只能等那份协议，不列为待补项。
+    // 费用只在另签协议里定价时，仍可提交。已知的收费时间和计入方式可以单独确认。
     const externalUnspecified = isExternalUnspecifiedFee(fee);
     if (!externalUnspecified) {
       if (fee.amount === null) gaps.push(`${label}还差金额。`);

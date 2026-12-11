@@ -51,6 +51,28 @@ class LoanPlanTests(unittest.TestCase):
         self.assertEqual(result["summary"]["total_payment"], baseline["summary"]["total_payment"])
         self.assertEqual(result["calculation"]["nominal_apr"], baseline["calculation"]["nominal_apr"])
 
+    def test_unpriced_fee_already_in_net_disbursement_does_not_make_total_a_floor(self):
+        case = facts(disbursed="9900")
+        case["fees"] = [{"id": "fee", "name": "服务费", "amount": None, "timing": "upfront",
+                         "included_in_cashflows": True, "contingent": False, "pricing_status": "external_unspecified"}]
+        unpriced = calculate_loan(case)
+        self.assertEqual(unpriced["excluded_unspecified_fees"], [])
+        self.assertEqual(unpriced["fee_totals"], [])
+
+        case["fees"][0].update(amount="100", pricing_status="stated")
+        priced = calculate_loan(case)
+        self.assertEqual(unpriced["summary"], priced["summary"])
+        self.assertEqual(unpriced["calculation"], priced["calculation"])
+
+    def test_generated_principal_and_interest_cannot_cover_an_unpriced_fee(self):
+        case = facts(period_payment=None)
+        case["fees"] = [{"id": "fee", "name": "服务费", "amount": None, "timing": "per_period",
+                         "included_in_cashflows": True, "contingent": False, "pricing_status": "external_unspecified"}]
+        self.assertEqual(calculate_loan(case)["excluded_unspecified_fees"][0]["id"], "fee")
+
+        case["loan"]["period_payment"] = "900"
+        self.assertEqual(calculate_loan(case)["excluded_unspecified_fees"], [])
+
     def test_ledger_reconciles_mixed_and_contingent_fees(self):
         case = fee_case(disbursed="19400", payment="1033.69", included=("upfront_a", "guarantee"))
         case["fees"].append({"id": "late", "name": "Late", "contingent": True})

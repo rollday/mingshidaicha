@@ -505,19 +505,23 @@ def _append_other_rates(story: list[Any], report: dict[str, Any], styles: dict[s
         story.append(_paragraph("；".join(f"{label} {value}" for label, value in rates) + "。", styles["body"]))
 
 
-def _fee_accounting(fee: dict[str, Any]) -> str:
+def _fee_accounting(fee: dict[str, Any], excluded: bool = False) -> str:
     if fee.get("contingent") is True:
         return "或有费用，不计入常规成本"
     if fee.get("contingent") is not False:
         return "费用发生条件待确认"
     included = fee.get("included_in_cashflows")
     if included is False:
+        if fee.get("pricing_status") == "external_unspecified" and fee.get("amount") is None:
+            return "另收，金额未纳入本次核算"
         return "另计入现金流"
     if included is not True:
         return "计入方式待确认"
+    if excluded:
+        return "约定含在还款中，暂未算入估算金额"
     timing = fee.get("timing")
     if timing == "unknown" or timing is None:
-        return "计入位置待确认"
+        return "已计入，具体位置待确认"
     if timing == "upfront" or (timing == "specific_period" and fee.get("period") == 0):
         return "已在到账净额中扣除（不重复扣款）"
     return "已含在还款额中（不重复加收）"
@@ -605,6 +609,8 @@ def _append_fees(story: list[Any], report: dict[str, Any], styles: dict[str, Par
     calculation = report.get("calculation") if isinstance(report.get("calculation"), dict) else {}
     fee_totals = calculation.get("fee_totals") if isinstance(calculation.get("fee_totals"), list) else []
     totals_by_id = {str(item.get("id")): item for item in fee_totals if isinstance(item, dict) and item.get("id") is not None}
+    excluded_fees = calculation.get("excluded_unspecified_fees")
+    excluded_ids = {str(item.get("id")) for item in excluded_fees if isinstance(item, dict)} if isinstance(excluded_fees, list) else set()
     for fee in fees[:100]:
         if not isinstance(fee, dict):
             continue
@@ -613,7 +619,7 @@ def _append_fees(story: list[Any], report: dict[str, Any], styles: dict[str, Par
         total = totals_by_id.get(fee_id, {}).get("total")
         external_unspecified = fee.get("pricing_status") == "external_unspecified" and fee.get("amount") is None
         if external_unspecified:
-            total_text = "未计入，真实成本更高"
+            total_text = "未载明（见关联协议）"
         elif contingent is False and total is not None:
             total_text = _money(total)
         elif contingent is True:
@@ -626,7 +632,7 @@ def _append_fees(story: list[Any], report: dict[str, Any], styles: dict[str, Par
             total_text = _fallback_fee_total(fee, facts)
         payee_type = _PAYEE_TYPES.get(_plain(fee.get("payee_type"), fallback="unknown", maximum=50), "主体待确认")
         timing = _FEE_TIMING.get(_plain(fee.get("timing"), fallback="unknown", maximum=50), "时间待确认")
-        details = f"收取主体：{_plain(fee.get('payee'))}（{payee_type}）；发生时间：{timing}；是否或有：{_tri(contingent)}；明示表：{_tri(fee.get('in_disclosure'))}；当前计入方式：{_fee_accounting(fee)}；已计入明示成本：{_tri(fee.get('included_in_disclosed_cost'))}"
+        details = f"收取主体：{_plain(fee.get('payee'))}（{payee_type}）；发生时间：{timing}；是否或有：{_tri(contingent)}；明示表：{_tri(fee.get('in_disclosure'))}；当前计入方式：{_fee_accounting(fee, fee_id in excluded_ids)}；已计入明示成本：{_tri(fee.get('included_in_disclosed_cost'))}"
         story.append(_paragraph(
             f"{_plain(fee.get('name'), maximum=300)}：单次金额 {'未载明（见关联协议）' if external_unspecified else _money(fee.get('amount'))}；报告核算合计 {total_text}",
             styles["subsection"],
@@ -1057,7 +1063,7 @@ def create_report_pdf(payload: Any) -> bytes:
             if len(noticed) <= 2:
                 text = f"注意：{'；'.join(noticed)}未纳入本次抽取与核查，完整说明见附录局限。"
             else:
-                text = (f"注意：{'、'.join(noticed[:2])}等 {len(noticed)} 份材料有未识别扫描页，"
+                text = (f"注意：{'、'.join(noticed[:2])}等 {len(noticed)} 份材料有未识别图像页，"
                         "未纳入本次抽取与核查，完整页码见附录局限。")
             story.append(_paragraph(text, styles["small"], maximum=800))
 

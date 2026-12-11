@@ -54,6 +54,10 @@ test('合同编号这类业务编号原样保留，手机号分组写法也要�
   assert.match(mixed.text, /合同编号：2026121100123456/);
   assert.equal(mixed.text.includes('6222021234567890'), false);
   assert.equal(mixed.counts.card, 1);
+
+  const natural = redactSensitive('贷款合同编号为 2026121100123456，银行卡号为 6222021234567890，手机号是 138 0000 0000。');
+  assert.equal(natural.text, '贷款合同编号为 2026121100123456，银行卡号为 [已隐藏银行卡号]，手机号是 [已隐藏手机号]。');
+  assert.deepEqual(natural.counts, { id_card: 0, phone: 1, card: 1 });
 });
 
 test('一句话把隐藏了什么说清楚，没命中时不谎报', () => {

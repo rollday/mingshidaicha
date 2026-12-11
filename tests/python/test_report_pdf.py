@@ -271,7 +271,7 @@ class ReportPdfTests(unittest.TestCase):
         compact = first_page.replace("\n", "").replace(" ", "")
         self.assertIn("真实综合成本大概率高于当前数值，签字前请务必索要关联收费协议补充核查。", compact)
         self.assertIn("未载明（见关联协议）", whole)
-        self.assertIn("未计入，真实成本更高", whole)
+        self.assertIn("另收，金额未纳入本次核算", whole)
 
     def test_omitted_visual_pages_are_noted_on_the_first_page_and_in_the_appendix(self):
         payload = sample_payload()
@@ -325,7 +325,7 @@ class ReportPdfTests(unittest.TestCase):
         self.assertIn("第1份材料第13页", first_page)
         self.assertIn("第2份材料第13页", first_page)
         self.assertNotIn("第3份材料", first_page)
-        self.assertIn("等4份材料有未识别扫描页", first_page)
+        self.assertIn("等4份材料有未识别图像页", first_page)
         # 附录保留全部明细，首页只做 2 份上限。
         self.assertIn("第3份扫描材料", whole)
         self.assertIn("第4份扫描材料", whole)

@@ -127,7 +127,7 @@ def _gen_standard(method: str, principal: Decimal, term: int, periods_per_year: 
 
 
 def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
-                start: date | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Decimal,
+                start: date | None, has_stated_payments: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Decimal,
                                              list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     if not isinstance(fees, list):
         raise CalculationError("INVALID_INPUT", "fees must be an array")
@@ -163,7 +163,12 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
             continue
         amount_value = fee.get("amount")
         if amount_value is None and fee.get("pricing_status") == "external_unspecified":
-            # 合同已约定收费但指向另行签署的协议：不阻断核算，只把该项列为成本下界之外的已知缺项。
+            # 按本金和利率推算的还款额不含未载明的费用，只有实际到账额或已给出的还款额能覆盖它。
+            if fee.get("included_in_cashflows") is True:
+                fee_timing = fee.get("timing")
+                deducted = fee_timing == "upfront" or (fee_timing == "specific_period" and fee.get("period") == 0)
+                if deducted or has_stated_payments:
+                    continue
             if any(not isinstance(fee.get(key), str) or not fee[key].strip() for key in ("id", "name")):
                 continue
             payee = fee.get("payee")
@@ -412,8 +417,9 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             # Contractual equal periods retain nominal/effective conventions even when a start date exists.
             payment_rows = _payment_rows(payment_amounts, timing=timing, dates=None)
 
+        has_stated_payments = bool(explicit) or (fixed_payment is not None and method != "equal_principal")
         fee_rows, fee_totals, total_additional_fees, fee_ledger, excluded_unspecified, fee_row_ids = _build_fees(
-            payload.get("fees", []), term, timing, dates, start
+            payload.get("fees", []), term, timing, dates, start, has_stated_payments
         )
         standard_payments = (_gen_standard(method, principal, term, periods_per_year, apr, None)
                              if not explicit and method == "equal_installment" and apr is not None else None)

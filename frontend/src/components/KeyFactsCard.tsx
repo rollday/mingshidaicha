@@ -36,9 +36,8 @@ function FeeItem({ fee, index, facts, sourceFacts, evidence, materials, suggesti
   fee: CaseFacts['fees'][number]; index: number; facts: CaseFacts; sourceFacts: CaseFacts; evidence: Evidence[];
   materials: CaseSnapshot['materials']; suggestion?: FeePrefill; hint?: FeeSuggestion; onChange: (facts: CaseFacts) => void; onEvidence: (item: Evidence) => void;
 }) {
-  const [judging, setJudging] = useState(fee.included_in_cashflows === null);
-  // 金额只在另签协议里，计入方式无从判断：先不给用户出题，补填金额或取消标记后再问。
   const externalUnspecified = isExternalUnspecifiedFee(fee);
+  const [judging, setJudging] = useState(fee.included_in_cashflows === null && !externalUnspecified);
   const verdict = feeVerdict(fee, facts, suggestion);
   const patch = (key: keyof CaseFacts['fees'][number], value: unknown) => onChange({ ...facts, fees: facts.fees.map((item, i) => i === index ? { ...item, [key]: value } : item) });
   const related = feeEvidence(fee.id, sourceFacts, evidence);
@@ -60,14 +59,14 @@ function FeeItem({ fee, index, facts, sourceFacts, evidence, materials, suggesti
       </Button> : null}
     </div>}
     <p className="text-sm text-ink-soft"><b className="text-ink">{verdict.sentence}</b>{verdict.detail}</p>
-    {judging && !externalUnspecified && <div role="radiogroup" aria-label="这笔费用算在里面还是另收" className="flex flex-wrap gap-2">
+    {judging && <div role="radiogroup" aria-label="这笔费用算在里面还是另收" className="flex flex-wrap gap-2">
       {([['算在里面', true], ['另收', false], ['不清楚', null]] as const).map(([label, value]) => <Button key={label} variant="chip" pressed={fee.included_in_cashflows === value} onClick={() => choose(value)}>{label}{hint && hint.suggested_value === value ? <span className="ml-1 text-xs font-normal text-mute">推荐</span> : null}</Button>)}
     </div>}
-    {judging && !externalUnspecified && hint && <p role="note" className="text-xs text-mute">推荐：{hint.reason}</p>}
-    {fee.included_in_cashflows === true && <p role="note" className="text-xs text-amber">选了「算在里面」，这笔钱就要和{facts.loan.period_payment != null ? `每期还款额 ${money(facts.loan.period_payment)}` : '每期还款额'}、{facts.loan.nominal_apr != null ? `合同利率 ${percent(facts.loan.nominal_apr)}` : '合同利率'} 同时对得上；对不上会算不出年化。如果合同写的是另收，请改回「另收」，或先核对还款额和利率。</p>}
+    {judging && hint && <p role="note" className="text-xs text-mute">推荐：{hint.reason}</p>}
+    {fee.included_in_cashflows === true && !externalUnspecified && <p role="note" className="text-xs text-amber">选了「算在里面」，这笔钱就要和{facts.loan.period_payment != null ? `每期还款额 ${money(facts.loan.period_payment)}` : '每期还款额'}、{facts.loan.nominal_apr != null ? `合同利率 ${percent(facts.loan.nominal_apr)}` : '合同利率'} 同时对得上；对不上会算不出年化。如果合同写的是另收，请改回「另收」，或先核对还款额和利率。</p>}
     <div className="flex flex-wrap items-center gap-2">
       {quote ? <Button variant="chip" onClick={() => onEvidence(quote)}>看{quoteRole}原文</Button> : <span className="text-xs text-mute">没有可定位的原文</span>}
-      {externalUnspecified ? null : <Button variant="chip" onClick={() => setJudging(value => !value)}>{judging ? '收起' : '改判断'}</Button>}
+      <Button variant="chip" onClick={() => setJudging(value => !value)}>{judging ? '收起' : '改判断'}</Button>
     </div>
     <details className="border-t border-amber-line/30 pt-3">
       <summary className="cursor-pointer text-sm text-ink-soft">收费时间、主体与其他设置</summary>

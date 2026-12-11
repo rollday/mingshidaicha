@@ -112,10 +112,10 @@ export function VerdictCard({ report }: { report: AuditReport }) {
 
         {report.omitted_visual_pages?.length ? (
           <div role="note" className="rounded-md border border-amber-line bg-amber-bg/70 p-3 text-sm leading-relaxed text-ink">
-            <b>有扫描页本次没有核到：</b>
+            <b>部分材料未能核查：</b>
             {report.omitted_visual_pages.map((item) =>
-              `第 ${item.document_index} 份材料共 ${item.total_visual_pages} 页需图像识别，本次仅识别前 ${item.transcribed_pages.length} 页，第 ${formatPageRanges(item.omitted_pages)} 页未纳入抽取与核查。`).join('')}
-            请补传剩余页面或拆分后复核。
+              `第 ${item.document_index} 份材料第 ${formatPageRanges(item.omitted_pages)} 页未纳入抽取与核查。`).join('')}
+            请上传清晰版本，长扫描件可以拆分后再试。
           </div>
         ) : null}
 
