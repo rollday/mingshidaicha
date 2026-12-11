@@ -207,7 +207,14 @@ summary与每项解释要具体对应输入，给用户易懂的中文。summary
   };
   try {
     const eligible = input.rules.filter(r => r.status === 'triggered' || r.status === 'insufficient_data');
-    const content = JSON.stringify({ ...input, rules: eligible.map(({ citation: _citation, ...rule }) => rule), allowed_tokens: Object.keys(values).map(k => '{{' + k + '}}') });
+    // 对照测算只是给页面用的辅助数字，不进提示词：避免模型拿两个年化互相加减。
+    const { calculation: calculationForModel, ...rest } = input;
+    const content = JSON.stringify({
+      ...rest,
+      calculation: calculationForModel ? { ...calculationForModel, without_undisclosed_fees: undefined } : calculationForModel,
+      rules: eligible.map(({ citation: _citation, ...rule }) => rule),
+      allowed_tokens: Object.keys(values).map(k => '{{' + k + '}}'),
+    });
     let raw = await request(system,content);
     try { writing = validateWriting(raw, input, values); }
     catch (error) {

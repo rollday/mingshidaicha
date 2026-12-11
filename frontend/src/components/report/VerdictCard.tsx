@@ -104,7 +104,12 @@ export function VerdictCard({ report }: { report: AuditReport }) {
 
         {comparison?.method_basis === 'method_invariant_bound' ? (
           <p className="text-xs leading-relaxed text-mute">
-            这里取的是名义年化、复利年化和按实际日期年化中最保守的一端：无论明示表写的是哪种口径，差额都超过项目容差。
+            这里取的是名义年化、复利年化、单利年化和按实际日期年化中最保守的一端：无论明示表写的是哪种口径，差额都超过项目容差。
+          </p>
+        ) : null}
+        {status === 'provisional' ? (
+          <p className="text-xs leading-relaxed text-mute">
+            以上重算按单利推定：明示表没写口径，这个差额只作参考，暂不计为已确认问题。
           </p>
         ) : null}
 

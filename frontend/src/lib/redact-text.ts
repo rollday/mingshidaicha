@@ -1,17 +1,24 @@
 /**
  * 粘贴文字的一键脱敏：纯前端正则，不联网、不改动上传流程。
  * 只处理身份证号、手机号、银行卡号三类，且前后必须有明确边界，
- * 避免把 10000.00 这类金额、2024-01-01 这类日期误替换。
+ * 避免把 10000.00 这类金额、2024-01-01 这类日期、HT2025... 这类合同号误替换。
  */
 
 export type RedactCounts = { id_card: number; phone: number; card: number };
 
-const ID_CARD = /(?<![0-9A-Za-z])(\d{17}[\dXx])(?![0-9A-Za-z])/g;
-const PHONE = /(?<![0-9])((?:\+?86[-\s]?)?1[3-9]\d{9})(?![0-9])/g;
-const CARD = /(?<![0-9])(\d{16,19})(?![0-9])/g;
+const ID_CARD = /(?<![0-9A-Za-z.])(\d{17}[\dXx])(?![0-9A-Za-z.])/g;
+const PHONE = /(?<![0-9A-Za-z.])((?:\+?86[-\s]?)?1[3-9]\d{9})(?![0-9A-Za-z.])/g;
+// 连续数字，或四位一组、中间用空格/横线的写法（6222 0212 3456 7890）。
+const CARD = /(?<![0-9A-Za-z.])((?:\d{16,19})|(?:\d{4}[ \t-]\d{4}[ \t-]\d{4}[ \t-]\d{4}(?:[ \t-]\d{1,3})?))(?![0-9A-Za-z.])/g;
 
-/** 身份证第 18 位校验码，用来区分 18 位银行卡号，避免贴错标签。 */
+/** 身份证第 18 位校验码 + 出生日期段，用来排除凑巧能过模 11 的纯数字串。 */
 function validIdCard(value: string): boolean {
+  const birth = value.slice(6, 14);
+  if (!/^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(birth)) return false;
+  const month = Number(birth.slice(4, 6)), day = Number(birth.slice(6, 8));
+  const year = Number(birth.slice(0, 4));
+  const days = new Date(year, month, 0).getDate();
+  if (day < 1 || day > days) return false;
   const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
   const checks = '10X98765432';
   let total = 0;

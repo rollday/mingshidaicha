@@ -300,6 +300,41 @@ class LoanPlanTests(unittest.TestCase):
         self.assertEqual(result["calculation"]["comparison"]["method_basis"], "explicit")
         self.assertEqual(result["calculation"]["comparison"]["disclosed_method"], "xirr")
 
+    def test_undisclosed_separate_fee_is_measured_against_the_bare_loan(self):
+        # objective: 表外另付费用要能被单独摘出来做同口径对照，而不是拿含费年化当“仅按本息”。
+        case = facts(period_payment="888.49", nominal_apr="0.12")
+        case["fees"] = [{"id": "service", "name": "服务费", "amount": "50", "timing": "per_period",
+                         "included_in_cashflows": False, "contingent": False, "in_disclosure": False}]
+        case["disclosure"] = {"quoted_apr": "0.12", "quoted_method": "nominal"}
+        result = calculate_loan(case)
+        self.assertAlmostEqual(float(Decimal(result["calculation"]["nominal_apr"]) * 100), 22.53, places=2)
+        saving = result["without_undisclosed_fees"]
+        self.assertIsNotNone(saving)
+        self.assertEqual(saving["fee_names"], ["服务费"])
+        self.assertEqual(saving["saving_total"], "600")
+        self.assertAlmostEqual(float(Decimal(saving["apr_with_fees"]) * 100), 22.53, places=2)
+        self.assertAlmostEqual(float(Decimal(saving["apr_without_fees"]) * 100), 12.00, places=2)
+
+        # 明示表里已列的另一笔另付费用不能被一并抹掉。
+        case["fees"].append({"id": "listed", "name": "明示手续费", "amount": "100", "timing": "upfront",
+                             "included_in_cashflows": False, "contingent": False, "in_disclosure": True})
+        guarded = calculate_loan(case)["without_undisclosed_fees"]
+        self.assertEqual(guarded["fee_names"], ["服务费"])
+        self.assertAlmostEqual(float(Decimal(guarded["apr_without_fees"]) * 100), 13.91, places=2)
+
+    def test_periodic_contract_with_start_date_rechecks_the_bound_after_xirr(self):
+        # objective: 定期口径 + 起始日这条真实分支也要在补算 xirr 后重做下界判定。
+        case = facts(principal="10000", disbursed="10000", term_periods=1,
+                     repay_method="bullet", period_payment="10100", nominal_apr=None,
+                     start_date="2025-02-01")
+        case["disclosure"] = {"quoted_apr": "0.135", "quoted_method": "unknown"}
+        calculation = calculate_loan(case)["calculation"]
+        self.assertTrue(calculation["xirr_apr"].startswith("0.1384"))
+        comparison = calculation["comparison"]
+        # 13.5% 落在 12.00%(单利/名义) 与 13.85%(按实际日期) 之间，属于灰区，不得升级为确认差异。
+        self.assertEqual(comparison["method_basis"], "assumed_simple")
+        self.assertEqual(comparison["status"], "provisional")
+
     def test_dated_bound_is_recomputed_once_xirr_is_known(self):
         # 按天计息时 xirr 只能在拿到实际日期后补算；补算完必须重做下界判定，
         # 否则口径未知的合同会退回“待确认”，漏掉本可确认的差异。

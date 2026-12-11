@@ -194,13 +194,15 @@ export async function createBackend(settings: Config = config) {
         const mime = req.headers['content-type']?.split(';')[0]?.trim() ?? '';
         if (!['application/pdf', 'image/png', 'image/jpeg'].includes(mime)) throw new AppError('UNSUPPORTED_MEDIA', '支持 PDF、PNG 和 JPG 原始字节上传。', 415);
         const limit = mime === 'application/pdf' ? PDF_LIMIT : IMAGE_LIMIT;
-        const sameKind = [...session.documents.values()].filter(file => (file.mime === 'application/pdf') === (mime === 'application/pdf')).length;
-        if (sameKind >= limit) throw new AppError('DOCUMENT_LIMIT', `每个会话最多上传 ${PDF_LIMIT} 份 PDF、${IMAGE_LIMIT} 张图片。`, 429);
+        // 每次都要重新数：并发上传在 await 期间会改变集合，缓存下来的计数会让上限失效。
+        const countSameKind = () => [...session.documents.values()]
+          .filter(file => (file.mime === 'application/pdf') === (mime === 'application/pdf')).length;
+        if (countSameKind() >= limit) throw new AppError('DOCUMENT_LIMIT', `每个会话最多上传 ${PDF_LIMIT} 份 PDF、${IMAGE_LIMIT} 张图片。`, 429);
         const body = await readBody(req);
         const valid = mime === 'application/pdf' ? body.subarray(0, 1024).includes(Buffer.from('%PDF-')) : mime === 'image/png' ? body.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) : body[0] === 255 && body[1] === 216 && body[2] === 255;
         if (!valid) throw new AppError(mime === 'application/pdf' ? 'INVALID_PDF' : 'INVALID_IMAGE', '文件内容与上传格式不符。', 422);
         if (!sessions.has(session.token)) throw new AppError('UNAUTHORIZED', '会话已结束。', 401);
-        if (sameKind >= limit) throw new AppError('DOCUMENT_LIMIT', `每个会话最多上传 ${PDF_LIMIT} 份 PDF、${IMAGE_LIMIT} 张图片。`, 429);
+        if (countSameKind() >= limit) throw new AppError('DOCUMENT_LIMIT', `每个会话最多上传 ${PDF_LIMIT} 份 PDF、${IMAGE_LIMIT} 张图片。`, 429);
         const id = randomUUID(), path = join(directory, id + (mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg'));
         await writeFile(path, body, { mode: 0o600, flag: 'wx' });
         if (!sessions.has(session.token)) { await rm(path, { force: true }); throw new AppError('UNAUTHORIZED', '会话已结束。', 401); }

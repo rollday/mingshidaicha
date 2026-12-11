@@ -129,6 +129,8 @@ export class CaseWorkflow {
       if (command.manual_facts && (command.documents.length || command.text)) throw new AppError('AMBIGUOUS_INPUT', '手工录入与模型抽取应分别提交。');
       const materials: SourceMaterial[] = [];
       const seen = new Set<string>();
+      const prepared = new Map<string, { pages: { page: number; text: string }[]; vision: boolean }>();
+      const pendingImages: { id: string; path: string }[] = [];
       for (const [documentIndex,item] of command.documents.entries()) {
         if (seen.has(item.document_id)) throw new AppError('DUPLICATE_DOCUMENT', '同一材料不能重复提交。');
         seen.add(item.document_id);
@@ -143,7 +145,15 @@ export class CaseWorkflow {
           visualPages = pages.filter(p => !p.text.trim()).map(p => p.page);
           emit('document.parsed', { document_id: item.document_id, ...parsed });
           log('parse_pdf','completed',`PDF 原文读取完成，共 ${pages.length} 页`,{document_id:item.document_id});
-        } else visualPages = [1];
+          if (visualPages.length > VISUAL_PAGE_LIMIT) {
+            log('read_images', 'warning', `这份扫描件有 ${visualPages.length} 页需要识别，本次只转录前 ${VISUAL_PAGE_LIMIT} 页，其余请补传或有空时分开核查。`, { document_id: item.document_id });
+          }
+        } else {
+          // 独立截图先排队，全部材料读完后跨文档合批发给视觉模型，避免 10 张图串行等待。
+          pendingImages.push({ id: item.document_id, path: stored.path });
+          prepared.set(item.document_id, { pages: [], vision: true });
+          continue;
+        }
         if (visualPages.length) {
           emit('task.progress', { stage: 'read_images', document_id: item.document_id });
           // 扫描件页数多时按 4 页一批、最多同时两批：单批仍是原来的 1 次调用，
@@ -164,7 +174,44 @@ export class CaseWorkflow {
           for (const page of transcribed) textPages.set(page.page, page);
           pages = [...textPages.values()].sort((a, b) => a.page - b.page);
         }
-        materials.push({ id: item.document_id, role: item.role, pages, vision: visualPages.length > 0 });
+        prepared.set(item.document_id, { pages, vision: visualPages.length > 0 });
+      }
+      if (pendingImages.length) {
+        emit('task.progress', { stage: 'read_images', document_id: pendingImages[0]!.id });
+        const batches: (typeof pendingImages)[] = [];
+        for (const entry of pendingImages) {
+          const last = batches.at(-1);
+          if (last && last.length < VISUAL_BATCH_PAGES) last.push(entry);
+          else batches.push([entry]);
+        }
+        for (let index = 0; index < batches.length; index += VISUAL_CONCURRENCY) {
+          const group = batches.slice(index, index + VISUAL_CONCURRENCY);
+          await Promise.all(group.map(async batch => {
+            const images = await Promise.all(batch.map(async entry => {
+              const visual = await runPython(this.settings, 'prepare_visual', { path: entry.path, pages: [1], max_pages: 1 }, signal) as { images: { page: number; data: string }[] };
+              const image = visual.images[0];
+              return image ? { id: entry.id, data: image.data } : null;
+            }));
+            const usable = images.filter((item): item is { id: string; data: string } => item !== null);
+            if (!usable.length) return;
+            // 批内用虚拟页号 1..k 送给模型，再按顺序映射回各自的第 1 页。
+            const transcribed = await this.model.transcribe(
+              usable.map((item, page) => ({ page: page + 1, data: item.data })), signal, progress('read_images'));
+            for (const page of transcribed) {
+              const owner = usable[page.page - 1];
+              if (!owner) continue;
+              prepared.set(owner.id, { pages: [{ page: 1, text: page.text }], vision: true });
+            }
+            log('read_images','completed',`已转录 ${usable.length} 张截图文字，金额仍需对照原图核对`,{document_id:usable[0]!.id});
+          }));
+        }
+        const withText = [...prepared.values()].filter(item => item.vision && item.pages.length === 0).length;
+        if (withText) log('read_images', 'warning', `有 ${withText} 张截图没识别出文字，请对照原图核对或换清晰一点的截图。`);
+      }
+      // 按用户提交顺序拼回，页序在各自材料内已经排好。
+      for (const item of command.documents) {
+        const entry = prepared.get(item.document_id);
+        if (entry) materials.push({ id: item.document_id, role: item.role, pages: entry.pages, vision: entry.vision });
       }
       if (command.text?.trim()) materials.push({ id: 'text', role: 'other', pages: [{ page: 1, text: command.text }] });
       if (materials.reduce((n, m) => n + m.pages.reduce((a, p) => a + p.text.length, 0), 0) > 200000) throw new AppError('DOCUMENT_TOO_LONG', '合并后的材料过长，请拆分。', 413);

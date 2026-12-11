@@ -215,7 +215,8 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
             continue
         additional += total
         for at in targets:
-            row: dict[str, Any] = {"name": fee["name"], "amount": _fmt(amount), "included_in_cashflows": False}
+            row: dict[str, Any] = {"name": fee["name"], "amount": _fmt(amount), "included_in_cashflows": False,
+                                   "fee_id": fee["id"]}
             if timing == "dated":
                 if at == 0:
                     assert start is not None
@@ -470,9 +471,35 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
                     len(calculation_result['cashflows']),
                 )
         total_repayment = sum(payment_amounts, _ZERO)
+        # 表外另付费用的对照测算：只剔除“未列在明示表、未含在还款/到账里、非或有且有金额”的费用，
+        # 用同一套 Decimal 现金流再算一次；算不出来就宁可不给数字。
+        undisclosed_ids = {
+            fee.get("id") for fee in payload.get("fees", [])
+            if isinstance(fee, dict) and fee.get("contingent") is False and fee.get("in_disclosure") is False
+            and fee.get("included_in_cashflows") is False and fee.get("amount") is not None
+        }
+        undisclosed_total = sum((Decimal(item["total"]) for item in fee_totals
+                                 if item["contingent"] is False and item["id"] in undisclosed_ids), _ZERO)
+        without_undisclosed_fees = None
+        if undisclosed_total > _ZERO:
+            reduced = [row for row in fee_rows if row.get("fee_id") not in undisclosed_ids]
+            try:
+                reduced_result = calculate(dict(calculation_input, fees=reduced))
+            except CalculationError:
+                reduced_result = None
+            if reduced_result is not None:
+                without_undisclosed_fees = {
+                    "fee_names": [item["name"] for item in fee_totals
+                                  if item["contingent"] is False and item["id"] in undisclosed_ids],
+                    "saving_total": _fmt(undisclosed_total),
+                    "method": "nominal",
+                    "apr_with_fees": calculation_result.get("nominal_apr"),
+                    "apr_without_fees": reduced_result.get("nominal_apr"),
+                }
         return {
             "input": calculation_input,
             "calculation": calculation_result,
+            "without_undisclosed_fees": without_undisclosed_fees,
             "summary": {
                 "principal": _fmt(principal),
                 "disbursed": _fmt(disbursed),

@@ -5,6 +5,7 @@ import { Button, Card, Field, fieldInputClass } from './base/index.tsx';
 import { money, percent } from '../lib/format.ts';
 import { parseMoneyText } from '../lib/money-input.ts';
 import { commitFeeAmount, feeVerdict } from '../lib/fee-decision.ts';
+import { isExternalUnspecifiedFee } from '../../../shared/fee-status.ts';
 import { feeEvidence } from '../lib/fee-review.ts';
 import { TextInput, TriSelect } from './FieldCard.tsx';
 import { RateField } from './FactsFold.tsx';
@@ -34,7 +35,7 @@ function FeeItem({ fee, index, facts, sourceFacts, evidence, materials, suggesti
 }) {
   const [judging, setJudging] = useState(fee.included_in_cashflows === null);
   // 金额只在另签协议里，计入方式无从判断：先不给用户出题，补填金额或取消标记后再问。
-  const externalUnspecified = fee.pricing_status === 'external_unspecified' && fee.amount === null;
+  const externalUnspecified = isExternalUnspecifiedFee(fee);
   const verdict = feeVerdict(fee, facts, suggestion);
   const patch = (key: keyof CaseFacts['fees'][number], value: unknown) => onChange({ ...facts, fees: facts.fees.map((item, i) => i === index ? { ...item, [key]: value } : item) });
   const related = feeEvidence(fee.id, sourceFacts, evidence);

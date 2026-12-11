@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CaseState } from '../lib/case-client.ts';
 import { methodNames, money, percent } from '../lib/format.ts';
+import { comparisonMethodLabel } from '../../../shared/apr-comparison.ts';
 import { errorCopy } from '../lib/error-copy.ts';
 import type {
   Activity,
@@ -160,7 +161,7 @@ function CalculationPreview({ calculation }: { calculation: LoanResult | null })
     return <p className="text-sm text-mute">当前材料暂不足以完成借款成本计算。</p>;
   }
   const comparison = calculation.calculation.comparison;
-  const comparisonMethod = comparison.method_basis === 'assumed_simple' ? '按单利推定' : comparison.method_basis === 'method_invariant_bound' ? '最保守口径' : comparison.method_basis === 'unavailable' ? '口径待确认' : methodNames[comparison.method] ?? comparison.method;
+  const comparisonMethod = comparison.method_basis === 'unavailable' ? '口径待确认' : comparisonMethodLabel(comparison);
   const rows = [
     ['本金', money(calculation.summary.principal)],
     ['实际到账', money(calculation.summary.disbursed)],

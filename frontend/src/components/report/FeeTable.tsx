@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { AuditReport, CaseFacts, Evidence } from '../../types/audit.ts';
 import { decimalAdd, decimalSub, decimalSum, money, moneyPlain, triState } from '../../lib/format.ts';
 import { feeEvidence } from '../../lib/fee-review.ts';
+import { isExternalUnspecifiedFee } from '../../../../shared/fee-status.ts';
 import {
   contractPrincipal,
   dedupeEvidence,
@@ -146,7 +147,8 @@ export function FeeTable({ report }: { report: AuditReport }) {
   const regular = report.facts.fees.filter((fee) => fee.contingent === false);
   const unknown = report.facts.fees.filter((fee) => fee.contingent === null);
   const contingent = report.facts.fees.filter((fee) => fee.contingent === true);
-  const unconfirmedAccounting = regular.filter((fee) => fee.included_in_cashflows === null);
+  // 未载明金额的费用已经按“只算下界”处理，不再提示“确认前无法给出年化”，否则与上方的重算结果打架。
+  const unconfirmedAccounting = regular.filter((fee) => fee.included_in_cashflows === null && !isExternalUnspecifiedFee(fee));
   const summary = report.calculation?.summary;
   const ledger = report.calculation?.fee_ledger ?? [];
   // 口径对齐 python/loan_plan.py：total_repayment 是还款计划合计，已含「并入还款额」的费用；
@@ -271,7 +273,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
               ) : null}
               {regular.map((fee) => {
                 // 主表默认可见，未载明金额的费用必须在这里就标出来，不能只藏在折叠明细里。
-                const externalUnspecified = fee.pricing_status === 'external_unspecified' && fee.amount === null;
+                const externalUnspecified = isExternalUnspecifiedFee(fee);
                 const total = feeDisplayTotal(fee, totals, termPeriods);
                 return (
                   <tr key={fee.id} className="border-t border-line max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-baseline max-sm:gap-x-3 max-sm:py-3">
@@ -390,7 +392,10 @@ function FeeGroup({
     <div className="flex flex-col gap-3 sm:hidden" aria-label={label}>
       {fees.map((fee) => {
         const totalView = feeTotalView(fee, totals, termPeriods);
-        const totalLabel = fee.contingent === true
+        const externalUnspecified = isExternalUnspecifiedFee(fee);
+        const totalLabel = externalUnspecified
+          ? '未载明（见关联协议）'
+          : fee.contingent === true
           ? '或有费用，单独列示'
           : fee.contingent === null
             ? '发生条件待确认'
@@ -398,9 +403,9 @@ function FeeGroup({
         return <article key={fee.id} className="rounded-md bg-canvas p-4">
           <h4 className="text-base font-medium">{fee.name}</h4>
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-            <dt className="text-mute">单次金额</dt><dd className="text-right num">{fee.amount === null ? '待确认' : money(fee.amount)}</dd>
+            <dt className="text-mute">单次金额</dt><dd className="text-right num">{fee.amount === null ? (externalUnspecified ? '未载明（见关联协议）' : '待确认') : money(fee.amount)}</dd>
             <dt className="text-mute">核算合计</dt><dd className="text-right num">{totalLabel}</dd>
-            <dt className="text-mute">费用计入方式</dt><dd className="text-right">{feeAccountingLabel(fee)}</dd>
+            <dt className="text-mute">费用计入方式</dt><dd className="text-right">{externalUnspecified ? '随另签协议约定，本次未载明' : feeAccountingLabel(fee)}</dd>
             <dt className="text-mute">收取主体</dt><dd className="text-right">{fee.payee ?? '主体待确认'} · {payeeNames[fee.payee_type]}</dd>
             <dt className="text-mute">明示表依据</dt><dd className="text-right">{disclosureTag(fee.in_disclosure, feeEvidence(fee.id, report.facts, report.evidence), `fee-evidence-${report.facts.fees.indexOf(fee)}`)}</dd>
           </dl>

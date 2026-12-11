@@ -86,6 +86,11 @@ export type LoanResult = {
     total: string; occurrences: { period: number; amount: string; date?: string }[] }[];
   /** 已约定收费但本次材料未载明金额的费用：不参与现金流，真实成本只会更高。 */
   excluded_unspecified_fees?: { id: string; name: string; payee: string | null }[];
+  /** 剔除“未明示且另付”的费用后同口径重算的对照结果；算不出来时为 null。 */
+  without_undisclosed_fees?: {
+    fee_names: string[]; saving_total: string; method: string;
+    apr_with_fees: string | null; apr_without_fees: string | null;
+  } | null;
   reconciliation?: { periods: { period: number; date?: string; repayment: string; included_fees: string; additional_fees: string; net_cashflow: string }[];
     total_repayment: string; total_additional_fees: string; total_payment: string; net_cashflow_total: string };
 };

@@ -132,3 +132,18 @@ test('OpenAI streaming extraction goes through WS review before calculation', as
   assert.equal(events.some(e => e.type === 'audit.result'), false);
   assert.equal(events.some(e => e.type === 'model.progress'), true);
 });
+
+test('a session accepts five PDFs and ten images, then refuses more', async t => {
+  const h = await harness(); t.after(() => h.backend.close());
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(32, 0)]);
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(32, 0)]);
+  const upload = (body: Blob, type: string) => fetch(h.url + '/api/documents', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${h.session.session_token}`, 'Content-Type': type },
+    body,
+  });
+  for (let index = 0; index < 5; index += 1) assert.equal((await upload(new Blob([pdf]), 'application/pdf')).status, 201);
+  assert.equal((await upload(new Blob([pdf]), 'application/pdf')).status, 429);
+  for (let index = 0; index < 10; index += 1) assert.equal((await upload(new Blob([png]), 'image/png')).status, 201);
+  assert.equal((await upload(new Blob([png]), 'image/png')).status, 429);
+});

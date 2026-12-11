@@ -9,9 +9,26 @@ import { Button } from './base';
 type Box = { x: number; y: number; width: number; height: number };
 type Point = { x: number; y: number };
 
+const MAX_BYTES = 10 * 1024 * 1024;
+
+/** 手机截图的 PNG 通常更小，照片的 JPEG 转 PNG 会暴涨，所以按源格式导出。 */
+function isJpeg(file: File): boolean {
+  return file.type === 'image/jpeg' || /\.jpe?g$/i.test(file.name);
+}
+
+function renamed(file: File, extension: '.png' | '.jpg'): string {
+  const base = file.name.replace(/\.[^.]+$/, '') || 'image';
+  return `${base}${extension}`;
+}
+
+function encode(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> {
+  return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+}
+
 export default function ImageMaskModal({ file, onCancel, onDone }: { file: File; onCancel: () => void; onDone: (file: File) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const image = useRef<HTMLImageElement | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [drag, setDrag] = useState<{ from: Point; to: Point } | null>(null);
   const [error, setError] = useState('');
@@ -21,16 +38,24 @@ export default function ImageMaskModal({ file, onCancel, onDone }: { file: File;
   useEffect(() => {
     const url = URL.createObjectURL(file);
     const bitmap = new Image();
-    bitmap.onload = () => { image.current = bitmap; paint([]); };
+    bitmap.onload = () => { image.current = bitmap; setLoaded(true); paint([]); };
     bitmap.onerror = () => setError('这张图片打不开，换一张试试。');
     bitmap.src = url;
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  // Esc 关闭：不打断用户的取消路径。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) onCancel(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onCancel]);
+
   const paint = (list: Box[], preview?: Box | null) => {
     const target = canvas.current, bitmap = image.current;
     if (!target || !bitmap) return;
-    if (target.width !== bitmap.naturalWidth) {
+    // 位图尺寸始终等于原图；CSS 只做等比缩放，避免坐标与画布错位。
+    if (target.width !== bitmap.naturalWidth || target.height !== bitmap.naturalHeight) {
       target.width = bitmap.naturalWidth;
       target.height = bitmap.naturalHeight;
     }
@@ -44,9 +69,11 @@ export default function ImageMaskModal({ file, onCancel, onDone }: { file: File;
 
   const point = (event: React.PointerEvent<HTMLCanvasElement>): Point => {
     const target = event.currentTarget, rect = target.getBoundingClientRect();
+    const scaleX = rect.width ? target.width / rect.width : 1;
+    const scaleY = rect.height ? target.height / rect.height : 1;
     return {
-      x: (event.clientX - rect.left) * (target.width / rect.width),
-      y: (event.clientY - rect.top) * (target.height / rect.height),
+      x: Math.min(target.width, Math.max(0, (event.clientX - rect.left) * scaleX)),
+      y: Math.min(target.height, Math.max(0, (event.clientY - rect.top) * scaleY)),
     };
   };
 
@@ -57,14 +84,23 @@ export default function ImageMaskModal({ file, onCancel, onDone }: { file: File;
     height: Math.abs(to.y - from.y),
   });
 
-  const commit = () => {
+  const cancelDrag = () => { if (!drag) return; setDrag(null); paint(boxes); };
+
+  const commit = async () => {
     const target = canvas.current;
-    if (!target || busy) return;
+    if (!target || !loaded || busy) return;
     setBusy(true);
-    target.toBlob((blob) => {
-      if (!blob) { setBusy(false); setError('生成打码图片失败，请重试。'); return; }
-      onDone(new File([blob], file.name, { type: 'image/png' }));
-    }, 'image/png');
+    setError('');
+    const jpeg = isJpeg(file);
+    const type = jpeg ? 'image/jpeg' : 'image/png';
+    let blob = await encode(target, type, jpeg ? 0.92 : undefined);
+    if (blob && blob.size > MAX_BYTES && jpeg) blob = await encode(target, type, 0.82);
+    if (!blob || blob.size > MAX_BYTES) {
+      setBusy(false);
+      setError('打码后的图片仍超过 10MB，换一张分辨率低一点的截图，或先裁剪再上传。');
+      return;
+    }
+    onDone(new File([blob], renamed(file, jpeg ? '.jpg' : '.png'), { type }));
   };
 
   return (
@@ -76,8 +112,12 @@ export default function ImageMaskModal({ file, onCancel, onDone }: { file: File;
         </div>
         <canvas
           ref={canvas}
-          className="max-h-[60vh] w-full cursor-crosshair touch-none rounded-md border border-line bg-canvas object-contain"
-          onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); setDrag({ from: point(event), to: point(event) }); }}
+          className="mx-auto block max-h-[60vh] max-w-full cursor-crosshair touch-none rounded-md border border-line bg-canvas"
+          onPointerDown={(event) => {
+            if (!loaded) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setDrag({ from: point(event), to: point(event) });
+          }}
           onPointerMove={(event) => { if (!drag) return; const to = point(event); setDrag({ ...drag, to }); paint(boxes, normalize(drag.from, to)); }}
           onPointerUp={() => {
             if (!drag) return;
@@ -87,10 +127,12 @@ export default function ImageMaskModal({ file, onCancel, onDone }: { file: File;
             const next = [...boxes, box];
             setBoxes(next); paint(next);
           }}
+          onPointerCancel={cancelDrag}
         />
+        {!loaded && !error ? <p className="text-sm text-mute">正在打开图片…</p> : null}
         {error && <p role="alert" className="text-sm text-ink-soft">{error}</p>}
         <div className="flex flex-wrap gap-3">
-          <Button variant="primary" onClick={commit} disabled={busy}>{busy ? '正在生成…' : '完成'}</Button>
+          <Button variant="primary" onClick={() => void commit()} disabled={busy || !loaded}>{busy ? '正在生成…' : '完成'}</Button>
           <Button onClick={() => { const next = boxes.slice(0, -1); setBoxes(next); paint(next); }} disabled={busy || boxes.length === 0}>撤销上一块</Button>
           <Button onClick={() => { setBoxes([]); paint([]); }} disabled={busy || boxes.length === 0}>全部重置</Button>
           <Button variant="text" onClick={onCancel} disabled={busy}>取消</Button>
