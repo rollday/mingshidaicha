@@ -98,6 +98,9 @@ test('拖拽上传在缺失 MIME 时按后缀补齐，不再落到 octet-stream'
   assert.equal(uploadMime(file('a.png', 'image/png')), 'image/png');
   assert.equal(uploadMime(file('README.txt', '')), 'application/octet-stream');
   assert.equal(uploadMime(file('无后缀', '')), 'application/octet-stream');
+  // 文件名恰好叫 "pdf"（没有点）不能被当成 PDF。
+  assert.equal(uploadMime(file('pdf', '')), 'application/octet-stream');
+  assert.equal(uploadMime(file('my.pdf.exe', '')), 'application/octet-stream');
 });
 
 test('frontend never shows a machine-string error to the user', () => {

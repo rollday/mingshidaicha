@@ -30,8 +30,9 @@ export function comparisonStatus(comparison: AprComparison | undefined): NonNull
   return comparison.status === 'provisional' || comparison.method_basis === 'assumed_simple' ? 'provisional' : 'complete';
 }
 
-const conventionNames: Record<string, string> = {
-  nominal: '名义年化', effective: '复利年化', simple: '单利年化', xirr: '按实际日期年化',
+/** 四种年化口径的中文名：页面、PDF、函件共用一份，别再各写一份。 */
+export const APR_METHOD_NAMES: Record<string, string> = {
+  nominal: '名义年化', effective: '复利年化', simple: '单利年化', xirr: '按实际日期年化', unknown: '口径待确认',
 };
 
 /** 本次实际重算出来的口径名（不是“工具支持的全部口径”）。 */
@@ -55,6 +56,6 @@ export function comparisonMethodLabel(comparison: AprComparison | undefined): st
     return names.length ? `按已重算口径（${names.join('／')}）中最保守一端重算` : '按最保守口径重算';
   }
   if (comparison.method_basis === 'assumed_simple' || comparison.status === 'provisional') return '按单利推定，披露口径待确认';
-  if (comparison.method_basis === 'explicit') return `按披露口径（${conventionNames[comparison.method] ?? comparison.method}）重算`;
+  if (comparison.method_basis === 'explicit') return `按披露口径（${APR_METHOD_NAMES[comparison.method] ?? comparison.method}）重算`;
   return '年化口径待确认';
 }

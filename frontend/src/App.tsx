@@ -12,7 +12,6 @@ import type { Mode } from './types/audit.ts';
 const Confirm = lazy(() => import('./pages/Confirm.tsx'));
 const Report = lazy(() => import('./pages/Report.tsx'));
 const ReportPending = lazy(() => import('./pages/ReportPending.tsx'));
-const DevPreview = lazy(() => import('./pages/DevPreview.tsx'));
 // 处理记录只在任务开始后出现，等真要用时再取。
 const ProcessFold = lazy(() => import('./components/ProcessFold.tsx'));
 const ProcessPanel = lazy(() => import('./components/ProcessPanel.tsx'));
@@ -68,9 +67,5 @@ function Workflow() {
   </main></>;
 }
 export default function App() {
-  // 组件预览只在 /dev/components 路由下加载，正常访问首页完全不会请求这份代码。
-  if (location.pathname === '/dev/components') {
-    return <Suspense fallback={<ScreenSkeleton />}><DevPreview /></Suspense>;
-  }
   return <Workflow />;
 }

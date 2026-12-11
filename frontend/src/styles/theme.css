@@ -41,8 +41,6 @@
   --color-amber-line: #B7791F;
   /* 绿：差额一致、核验里“和你选的一致”、步骤已完成（底色用 green/10） */
   --color-green: #1B5E3A;
-  /* 表外费用：费用条与首屏滑块里“多出来的费用”那一段，只用作填充，不用作文字 */
-  --color-extra-fee: #C2410C;
   /* 深橙：仅置信度“低”文字，不得用于任何预警 */
   --color-low: #7A3A00;
   /* 深橙底：同上，只配 low 使用 */
@@ -99,10 +97,8 @@
   /* 标题、关键数字、品牌字（思源宋体） */
   --font-serif: "Noto Serif SC", "Songti SC", serif;
 
-  /* ───────── 阴影：4 个，全部来自源码 ───────── */
+  /* ───────── 阴影：3 个，全部来自源码 ───────── */
   --shadow-*: initial;
-  /* 悬浮提示、Toast */
-  --shadow-tip: 0 10px 30px -10px color-mix(in srgb, var(--color-ink) 50%, transparent);
   /* 样本卡悬停 */
   --shadow-lift: 0 8px 20px -12px color-mix(in srgb, var(--color-blue) 45%, transparent);
   /* 分段控件滑块 */
@@ -110,31 +106,19 @@
   /* 输入框焦点环（配合 border-blue） */
   --shadow-focus: 0 0 0 4px color-mix(in srgb, var(--color-blue) 14%, transparent);
 
-  /* ───────── 缓动：4 条 ───────── */
+  /* ───────── 缓动：2 条 ───────── */
   /* 主缓动：入场、展开、按下回弹、箭头旋转 */
   --ease-spring: cubic-bezier(.32, .72, 0, 1);
-  /* 弹出：结论标签、差额标签、Toast */
-  --ease-pop: cubic-bezier(.34, 1.56, .64, 1);
-  /* 分段滑块回弹，比 pop 轻 */
+  /* 分段滑块回弹 */
   --ease-thumb: cubic-bezier(.34, 1.3, .64, 1);
-  /* 进度条填充 */
-  --ease-fill: cubic-bezier(.45, .05, .25, 1);
 
   /* ───────── 动效（均已在稿子里存在，唯一新增 skeleton，见 04-状态规范 §1） ───────── */
   --animate-rise: rise .75s var(--ease-spring) both;
   --animate-unfold: unfold .45s var(--ease-spring) both;
-  --animate-pop: pop .55s var(--ease-pop) both;
-  --animate-grow: grow 1.1s var(--ease-spring) .25s both;
-  --animate-fill: fill 2.1s var(--ease-fill) both;
-  --animate-pulse-dot: pulse-dot 1s ease-in-out infinite;
   --animate-skeleton: skeleton 1s ease-in-out infinite;
 
   @keyframes rise { from { opacity: 0; transform: translateY(16px) scale(.985); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
   @keyframes unfold { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
-  @keyframes pop { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: scale(1); } }
-  @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-  @keyframes fill { from { transform: scaleX(.04); } to { transform: scaleX(1); } }
-  @keyframes pulse-dot { 50% { transform: scale(1.35); opacity: .6; } }
   @keyframes skeleton { 50% { opacity: .6; } }
 }
 

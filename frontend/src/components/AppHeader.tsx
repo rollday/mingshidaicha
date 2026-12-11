@@ -1,6 +1,6 @@
 import { Segmented } from './base/index.tsx';
 import type { Mode } from '../types/audit.ts';
-export function ModeSwitch({ value, onChange }: { value: Mode; onChange: (mode: Mode) => void }) {
+function ModeSwitch({ value, onChange }: { value: Mode; onChange: (mode: Mode) => void }) {
   return <Segmented value={value} onChange={onChange} options={[{ value: 'general', label: '通用' }, { value: 'student', label: '大学生' }]} />;
 }
 export default function AppHeader({ mode, onModeChange, locked }: { mode: Mode; onModeChange: (mode: Mode) => void; locked: boolean }) {

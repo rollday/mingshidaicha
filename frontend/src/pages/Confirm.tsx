@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { inferFeePrefills, type FeePrefill, type FeeSuggestion } from '../../../shared/fee-prefill.ts';
+import { inferFeePrefills, type FeePrefill } from '../../../shared/fee-prefill.ts';
 import { invalidateFeePrefills, manualFeeEdits } from '../lib/fee-review.ts';
-import { caseFactsSchema } from '../../../src/domain.ts';
+import { validateCaseFacts } from '../lib/validate-facts.ts';
 import { Button, Card } from '../components/base/index.tsx';
 import SourceCard from '../components/SourceCard.tsx';
 import KeyFactsCard from '../components/KeyFactsCard.tsx';
@@ -13,7 +13,7 @@ import { booleanFact, feeBlockers, feeGaps, routeQuestion, setBooleanFact } from
 import { createDraftGuard, DraftGuardContext, useDraftBlocker } from '../lib/draft-guard.ts';
 import type { CaseFacts, CaseSnapshot, DocumentParsed, Evidence } from '../types/audit.ts';
 
-export function StickyBar({ busy, onConfirm, onReset, onCancel }: { busy: boolean; onConfirm: () => void; onReset: () => void; onCancel: () => void }) {
+function StickyBar({ busy, onConfirm, onReset, onCancel }: { busy: boolean; onConfirm: () => void; onReset: () => void; onCancel: () => void }) {
   return <div className="sticky bottom-0 z-30 -mx-gutter mt-6 border-t border-line bg-surface/80 px-gutter py-4 backdrop-blur-xl"><div className="flex flex-wrap items-center gap-3"><Button variant="primary" loading={busy} onClick={onConfirm}>{busy ? '正在核算和生成报告' : '确认，生成报告'}</Button>{busy ? <Button onClick={onCancel}>取消任务</Button> : <Button onClick={onReset}>重新选择</Button>}<span className="text-xs text-mute">每处修改都会保留在报告中。</span></div></div>;
 }
 
@@ -116,7 +116,7 @@ export default function Confirm({ current, parsed, busy, stage, onConfirm, onRes
     {basisNotice && <p role="status" className="mt-4 text-sm text-ink-soft">{basisNotice}</p>}{error && <p role="alert" className="mt-4 text-sm text-ink-soft">{error}</p>}{busy && <LoadingSteps stage={stage} onCancel={onCancel} />}
     <StickyBar busy={busy} onCancel={onCancel} onReset={onReset} onConfirm={() => {
       if (draftGuard.blocker()) return;
-      const parsedFacts = caseFactsSchema.safeParse(facts);
+      const parsedFacts = validateCaseFacts(facts);
       if (!parsedFacts.success) { const first = parsedFacts.error.issues[0]; setError(`请核对 ${first?.path.join('.')}：${first?.message}`); return; }
       const blockers = feeBlockers(parsedFacts.data);
       if (blockers.length) { setError(blockers[0]!); return; }

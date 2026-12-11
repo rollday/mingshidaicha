@@ -44,7 +44,8 @@ type FileInput = { file: File; role: 'disclosure' | 'contract' | 'schedule' | 'o
 const EXT_MIME: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
 export function uploadMime(file: File): string {
   if (file.type) return file.type;
-  const ext = file.name.toLowerCase().split('.').pop() ?? '';
+  // 只认最后一个点后的后缀：无点号的文件名（例如就叫 "pdf"）不能被当成 PDF。
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? '';
   return EXT_MIME[ext] ?? 'application/octet-stream';
 }
 export class CaseClient {
