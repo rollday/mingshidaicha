@@ -22,14 +22,21 @@ export function shanghaiDate(now: Date = new Date()): string {
 }
 
 export type FeeSaving = {
-  /** 剔除未明示且另付费用后的同口径名义年化。 */
+  /** 剔除未明示且另付费用后的同口径年化。 */
   without_undisclosed: string | null;
-  /** 当前口径（含全部已确认费用）的名义年化。 */
+  /** 当前口径（含全部已确认费用）的年化。 */
   with_all_fees: string | null;
+  /** 两个年化用的口径：nominal / effective / simple / xirr。 */
+  method: string;
   /** 这些费用全期合计，也就是免掉能少付的金额。 */
   saving: string;
   fee_names: string[];
 };
+
+/** 费用对照测算的年化口径名，跟后端 returned method 对齐。 */
+export function savingMethodLabel(method: string): string {
+  return { nominal: '名义年化', effective: '复利年化', simple: '单利年化', xirr: '按实际日期年化' }[method] ?? '年化';
+}
 
 /**
  * 表外费用测算只读后端同口径对照结果（without_undisclosed_fees）。
@@ -41,6 +48,7 @@ export function feeSavingEstimate(report: AuditReport): FeeSaving | null {
   return {
     without_undisclosed: result.apr_without_fees,
     with_all_fees: result.apr_with_fees,
+    method: result.method,
     saving: result.saving_total,
     fee_names: result.fee_names,
   };
@@ -142,7 +150,9 @@ export function buildLetter(
     '- 借款合同、还款计划及综合融资成本明示表（复印件或截图）',
     ...(evidence.length ? ['- 本函所引原文：', ...evidence.map(line => `  ${line}`)] : []),
     '',
-    '以上内容依据本人提供的材料整理，不构成法律意见；如与贵机构记录不一致，请以贵机构书面说明为准。',
+    kind === 'complaint'
+      ? '以上内容依据本人提供的材料整理，不构成法律意见；如与涉及机构记录不一致，请以核查结果及机构书面说明为准。'
+      : '以上内容依据本人提供的材料整理，不构成法律意见；如与贵机构记录不一致，请以贵机构书面说明为准。',
     '',
     `申请人：${applicant}`,
     `日期：${today}`,

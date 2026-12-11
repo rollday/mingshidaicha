@@ -168,7 +168,7 @@ function CalculationPreview({ calculation }: { calculation: LoanResult | null })
     ['额外费用', money(calculation.summary.total_additional_fees)],
     ['借款成本（不含还本）', money(calculation.summary.total_cost)],
     ['预计实际支付', money(calculation.summary.total_payment)],
-    [`计算年化（${comparisonMethod}）`, percent(calculation.calculation.comparison.computed_apr)],
+    [`计算年化：${comparisonMethod}`, percent(calculation.calculation.comparison.computed_apr)],
   ] as const;
   return (
     <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">

@@ -310,6 +310,7 @@ class LoanPlanTests(unittest.TestCase):
         self.assertAlmostEqual(float(Decimal(result["calculation"]["nominal_apr"]) * 100), 22.53, places=2)
         saving = result["without_undisclosed_fees"]
         self.assertIsNotNone(saving)
+        self.assertEqual(saving["method"], "nominal")
         self.assertEqual(saving["fee_names"], ["服务费"])
         self.assertEqual(saving["saving_total"], "600")
         self.assertAlmostEqual(float(Decimal(saving["apr_with_fees"]) * 100), 22.53, places=2)
@@ -321,6 +322,18 @@ class LoanPlanTests(unittest.TestCase):
         guarded = calculate_loan(case)["without_undisclosed_fees"]
         self.assertEqual(guarded["fee_names"], ["服务费"])
         self.assertAlmostEqual(float(Decimal(guarded["apr_without_fees"]) * 100), 13.91, places=2)
+
+    def test_saving_comparison_follows_the_disclosed_convention(self):
+        # objective: 对照测算要和明示表同口径；复利口径的合同不能拿名义年化冒充。
+        case = facts(period_payment="888.49", nominal_apr="0.12")
+        case["fees"] = [{"id": "service", "name": "服务费", "amount": "50", "timing": "per_period",
+                         "included_in_cashflows": False, "contingent": False, "in_disclosure": False}]
+        case["disclosure"] = {"quoted_apr": "0.12", "quoted_method": "effective"}
+        saving = calculate_loan(case)["without_undisclosed_fees"]
+        self.assertEqual(saving["method"], "effective")
+        self.assertIsNotNone(saving["apr_with_fees"])
+        self.assertIsNotNone(saving["apr_without_fees"])
+        self.assertGreater(Decimal(saving["apr_with_fees"]), Decimal(saving["apr_without_fees"]))
 
     def test_periodic_contract_with_start_date_rechecks_the_bound_after_xirr(self):
         # objective: 定期口径 + 起始日这条真实分支也要在补算 xirr 后重做下界判定。

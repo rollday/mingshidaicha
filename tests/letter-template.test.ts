@@ -92,6 +92,9 @@ test('监管反馈版抬头是监管机构，诉求不预设违法或多收', ()
   assert.equal(letter.includes('致：广州银行股份有限公司'), false);
   assert.match(letter, /对不符合披露或收费规定的情形，请依法处理/);
   assert.equal(letter.includes('多收取的费用'), false);
+  // 抬头已改成监管机构，落款前也不能再对着“贵机构”说话。
+  assert.equal(letter.includes('贵机构'), false);
+  assert.match(letter, /如与涉及机构记录不一致，请以核查结果及机构书面说明为准/);
 });
 
 test('表外费用测算只读后端对照结果，没有就不给数字', () => {
@@ -100,6 +103,7 @@ test('表外费用测算只读后端对照结果，没有就不给数字', () =>
   assert.equal(saving!.saving, '600');
   assert.equal(saving!.with_all_fees!.slice(0, 8), '0.225286');
   assert.equal(saving!.without_undisclosed, '0.12');
+  assert.equal(saving!.method, 'nominal');
   assert.deepEqual(saving!.fee_names, ['服务费']);
   assert.equal(feeSavingEstimate(report({ saving: '0' })), null);
 });

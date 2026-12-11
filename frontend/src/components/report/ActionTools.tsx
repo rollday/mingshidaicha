@@ -6,7 +6,7 @@ import { useState } from 'react';
 import type { AuditReport } from '../../types/audit.ts';
 import { Button } from '../base/index.tsx';
 import { decimal, percent } from '../../lib/format.ts';
-import { buildLetter, feeSavingEstimate, type LetterKind } from '../../lib/letter-template.ts';
+import { buildLetter, feeSavingEstimate, savingMethodLabel, type LetterKind } from '../../lib/letter-template.ts';
 
 export function ActionTools({ report }: { report: AuditReport }) {
   const [kind, setKind] = useState<LetterKind>('verify');
@@ -53,7 +53,7 @@ export function ActionTools({ report }: { report: AuditReport }) {
             ) : null}
             全期合计 <b className="num">{decimal(saving.saving)}</b> 元，这部分若免除即为可省金额。
           </p>
-          <p className="mt-1 text-2xs text-mute">两个年化都来自后端同一套现金流重算（名义年化口径），不做前端推算。</p>
+          {saving.with_all_fees && saving.without_undisclosed ? <p className="mt-1 text-2xs text-mute">两个年化都来自后端同一套现金流重算（{savingMethodLabel(saving.method)}口径），不做前端推算。</p> : null}
         </div>
       ) : null}
 

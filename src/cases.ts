@@ -205,7 +205,7 @@ export class CaseWorkflow {
             log('read_images','completed',`已转录 ${usable.length} 张截图文字，金额仍需对照原图核对`,{document_id:usable[0]!.id});
           }));
         }
-        const withText = [...prepared.values()].filter(item => item.vision && item.pages.length === 0).length;
+        const withText = [...prepared.values()].filter(item => item.vision && (item.pages.length === 0 || item.pages.every(page => !page.text.trim()))).length;
         if (withText) log('read_images', 'warning', `有 ${withText} 张截图没识别出文字，请对照原图核对或换清晰一点的截图。`);
       }
       // 按用户提交顺序拼回，页序在各自材料内已经排好。

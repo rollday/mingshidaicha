@@ -213,7 +213,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
   ];
   const rowsFor = (fees: typeof report.facts.fees) => fees.map((fee) => {
     const totalView = feeTotalView(fee, totals, termPeriods);
-    const externalUnspecified = fee.pricing_status === 'external_unspecified' && fee.amount === null;
+    const externalUnspecified = isExternalUnspecifiedFee(fee);
     const totalLabel = externalUnspecified
       ? '未计入，真实成本更高'
       : fee.contingent === true

@@ -128,13 +128,16 @@ def _gen_standard(method: str, principal: Decimal, term: int, periods_per_year: 
 
 def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
                 start: date | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Decimal,
-                                             list[dict[str, Any]], list[dict[str, Any]]]:
+                                             list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     if not isinstance(fees, list):
         raise CalculationError("INVALID_INPUT", "fees must be an array")
     if len(fees) > 50:
         raise CalculationError("INVALID_INPUT", "At most 50 fees are supported")
     calculation_fees: list[dict[str, Any]] = []
     fee_totals: list[dict[str, Any]] = []
+    # 与 calculation_fees 逐行对应，用来事后按费用 id 剔除；不能塞进行本身，
+    # 否则会随 input.fees 一起流进严格校验的 schema。
+    row_ids: list[str] = []
     additional = _ZERO
     ledger: list[dict[str, Any]] = []
     excluded: list[dict[str, Any]] = []
@@ -215,8 +218,7 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
             continue
         additional += total
         for at in targets:
-            row: dict[str, Any] = {"name": fee["name"], "amount": _fmt(amount), "included_in_cashflows": False,
-                                   "fee_id": fee["id"]}
+            row: dict[str, Any] = {"name": fee["name"], "amount": _fmt(amount), "included_in_cashflows": False}
             if timing == "dated":
                 if at == 0:
                     assert start is not None
@@ -227,9 +229,10 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
             else:
                 row["period"] = at
             calculation_fees.append(row)
+            row_ids.append(fee["id"])
     if missing:
         _missing(sorted(set(missing)))
-    return calculation_fees, fee_totals, additional, ledger, excluded
+    return calculation_fees, fee_totals, additional, ledger, excluded, row_ids
 
 
 def _inconsistent(message: str, details: dict[str, Any]) -> None:
@@ -409,7 +412,7 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             # Contractual equal periods retain nominal/effective conventions even when a start date exists.
             payment_rows = _payment_rows(payment_amounts, timing=timing, dates=None)
 
-        fee_rows, fee_totals, total_additional_fees, fee_ledger, excluded_unspecified = _build_fees(
+        fee_rows, fee_totals, total_additional_fees, fee_ledger, excluded_unspecified, fee_row_ids = _build_fees(
             payload.get("fees", []), term, timing, dates, start
         )
         standard_payments = (_gen_standard(method, principal, term, periods_per_year, apr, None)
@@ -482,19 +485,23 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
                                  if item["contingent"] is False and item["id"] in undisclosed_ids), _ZERO)
         without_undisclosed_fees = None
         if undisclosed_total > _ZERO:
-            reduced = [row for row in fee_rows if row.get("fee_id") not in undisclosed_ids]
+            reduced = [row for row, fee_id in zip(fee_rows, fee_row_ids) if fee_id not in undisclosed_ids]
             try:
                 reduced_result = calculate(dict(calculation_input, fees=reduced))
             except CalculationError:
                 reduced_result = None
             if reduced_result is not None:
+                # 两边必须同口径：按实际日期还款时名义年化不存在，只能取 xirr；
+                # 否则跟明示表用的口径走（名义/复利/单利），拿不到再退回名义年化。
+                comparison_method = (calculation_result.get("comparison") or {}).get("method")
+                method = "xirr" if timing == "dated" else comparison_method if comparison_method in ("nominal", "effective", "simple") else "nominal"
                 without_undisclosed_fees = {
                     "fee_names": [item["name"] for item in fee_totals
                                   if item["contingent"] is False and item["id"] in undisclosed_ids],
                     "saving_total": _fmt(undisclosed_total),
-                    "method": "nominal",
-                    "apr_with_fees": calculation_result.get("nominal_apr"),
-                    "apr_without_fees": reduced_result.get("nominal_apr"),
+                    "method": method,
+                    "apr_with_fees": calculation_result.get(f"{method}_apr"),
+                    "apr_without_fees": reduced_result.get(f"{method}_apr"),
                 }
         return {
             "input": calculation_input,
