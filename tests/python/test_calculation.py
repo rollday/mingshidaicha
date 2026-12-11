@@ -181,6 +181,30 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual(explicit_simple["method_basis"], "explicit")
         self.assertIsNone(explicit_simple["computed_apr"])
 
+    def test_single_lump_simple_loan_is_not_reported_as_a_gap(self):
+        # 1 万本金、36 期一次还 13000：单利精确 10%，口径未知时按单利推定即应判一致。
+        request = periodic("10000", ["0"] * 35 + ["13000"], quoted_apr="0.10")
+        result = calculate(request)
+        self.assertRate(result["simple_apr"], 10.0, places=6)
+        comparison = result["comparison"]
+        self.assertEqual(comparison["method"], "simple")
+        self.assertEqual(comparison["method_basis"], "assumed_simple")
+        self.assertEqual(comparison["status"], "provisional")
+        self.assertEqual(comparison["gap_pp"], "0")
+        self.assertFalse(comparison["exceeds_tolerance"])
+
+        # 同一份现金流若标注明显偏低，则按口径无关下界判定差异，且不夸大差额。
+        bounded = calculate(periodic("10000", ["0"] * 35 + ["13000"], quoted_apr="0.06"))
+        self.assertEqual(bounded["comparison"]["method_basis"], "method_invariant_bound")
+        self.assertTrue(bounded["comparison"]["exceeds_tolerance"])
+        self.assertGreater(Decimal(bounded["comparison"]["gap_pp"]), Decimal("2"))
+
+        # 明示表写明单利时走显式分支，同样不得误报。
+        explicit = calculate(periodic("10000", ["0"] * 35 + ["13000"],
+                                      quoted_apr="0.10", quoted_method="simple"))
+        self.assertEqual(explicit["comparison"]["method_basis"], "explicit")
+        self.assertFalse(explicit["comparison"]["exceeds_tolerance"])
+
     def test_dated_xirr_uses_act_365(self):
         request = {
             "timing": "dated",

@@ -300,6 +300,22 @@ class LoanPlanTests(unittest.TestCase):
         self.assertEqual(result["calculation"]["comparison"]["method_basis"], "explicit")
         self.assertEqual(result["calculation"]["comparison"]["disclosed_method"], "xirr")
 
+    def test_dated_bound_is_recomputed_once_xirr_is_known(self):
+        # 按天计息时 xirr 只能在拿到实际日期后补算；补算完必须重做下界判定，
+        # 否则口径未知的合同会退回“待确认”，漏掉本可确认的差异。
+        case = facts(principal="10000", disbursed="10000", term_periods=1,
+                     repay_method="schedule", period_payment=None, nominal_apr=None,
+                     start_date="2025-01-01")
+        case["repayments"] = [{"amount": "13000", "date": "2028-01-01"}]
+        case["disclosure"] = {"quoted_apr": "0.06", "quoted_method": "unknown"}
+        calculation = calculate_loan(case)["calculation"]
+        comparison = calculation["comparison"]
+        self.assertIsNotNone(calculation["xirr_apr"])
+        self.assertEqual(comparison["method"], "xirr")
+        self.assertEqual(comparison["method_basis"], "method_invariant_bound")
+        self.assertEqual(comparison["computed_apr"], calculation["xirr_apr"])
+        self.assertTrue(comparison["exceeds_tolerance"])
+
     def test_nine_public_calculation_examples_keep_expected_core_rates(self):
         cases = [
             ("10000", ["83.33"] * 11 + ["10083.33"], 12, "nominal_apr", Decimal("0.10")),

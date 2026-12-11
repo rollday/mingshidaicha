@@ -30,14 +30,16 @@ test('滑块试算只用本地现金流：另付合计与年化即时可得', ()
 test('首屏那句话只在同一口径内比，并说明用的是明示表名义年化口径', () => {
   const sentence = formatDemoFee(estimateDemoFee(50));
   assert(sentence.includes('名义年化口径'), sentence);
-  assert(sentence.includes('按明示表名义年化口径（月利率×12）折算约 22.5%'), sentence);
+  assert(sentence.includes('按明示表名义年化口径（月利率×12）折算约 22.53%'), sentence);
   assert(sentence.includes('不计这笔服务费'), sentence);
   assert(!sentence.includes('按实际现金流折算年化'), sentence);
-  // 费用为 0 时同时出现约 12.0% 和 0.0 个百分点，两句话必须自洽。
+  // 费用为 0 时同时出现约 12.00% 和 0.00 个百分点，两句话必须自洽。
   const zero = formatDemoFee(estimateDemoFee(0));
   assert(zero.includes('另付费用合计 0 元（12 期）'), zero);
-  assert(zero.includes('两者相差 0.0 个百分点'), zero);
-  assert(zero.includes('不计这笔服务费约 12.0%'), zero);
+  assert(zero.includes('两者相差 0.00 个百分点'), zero);
+  assert(zero.includes('不计这笔服务费约 12.00%'), zero);
+  // 与 S2 报告、PPT 的 10.53 个百分点严丝合缝。
+  assert(sentence.includes('两者相差 10.53 个百分点'), sentence);
 });
 
 test('滑块试算对越界输入保持稳定', () => {

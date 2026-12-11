@@ -275,7 +275,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
                 const total = feeDisplayTotal(fee, totals, termPeriods);
                 return (
                   <tr key={fee.id} className="border-t border-line max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-baseline max-sm:gap-x-3 max-sm:py-3">
-                    <td className="py-3 pr-4 align-top max-sm:py-0 max-sm:pr-0">{feeLabel(fee, termPeriods)}{externalUnspecified ? <Tag tone="amber">未载明金额</Tag> : null}</td>
+                    <td className="py-3 pr-4 align-top max-sm:py-0 max-sm:pr-0">{feeLabel(fee, termPeriods)}{externalUnspecified ? <Tag tone="amber" className="ml-2">未载明金额</Tag> : null}</td>
                     <td className="py-3 pr-4 text-right align-top num whitespace-nowrap max-sm:py-0 max-sm:pr-0">{externalUnspecified ? <span className="text-amber">未载明（见关联协议）</span> : total === null ? '—' : money(total)}</td>
                     <td className="py-3 pr-4 align-top text-ink-soft max-sm:py-0 max-sm:pr-0 max-sm:text-xs max-sm:text-mute">{fee.payee ?? payeeNames[fee.payee_type]}</td>
                     <td className="py-3 align-top max-sm:py-0 max-sm:text-right">{disclosureTag(fee.in_disclosure, feeEvidence(fee.id, report.facts, report.evidence), feeAnchor(fee))}</td>

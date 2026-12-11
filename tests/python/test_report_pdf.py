@@ -191,6 +191,22 @@ class ReportPdfTests(unittest.TestCase):
         self.assertNotIn("错误代码", full_text)
         document.close()
 
+    def test_pricing_status_correction_is_written_in_chinese(self):
+        payload = sample_payload()
+        payload["report"]["corrections"] = [
+            {"field": "facts.fees[0].pricing_status", "before": "待确认",
+             "after": "external_unspecified", "fee_name": "委托担保费"},
+            {"field": "facts.fees[0].pricing_status", "before": "external_unspecified",
+             "after": "stated", "fee_name": "委托担保费"},
+        ]
+        document = fitz.open(stream=create_report_pdf(payload), filetype="pdf")
+        text = "\n".join(page.get_text() for page in document)
+        document.close()
+        self.assertIn("委托担保费 · 金额是否载明：待确认 → 另行签署协议、本次未载明", text)
+        self.assertIn("另行签署协议、本次未载明 → 已写明金额", text)
+        for raw in ("pricing_status", "external_unspecified", "stated"):
+            self.assertNotIn(raw, text)
+
     def test_short_actions_keep_their_rule_reference_on_the_same_page(self):
         payload = sample_payload()
         payload["report"]["narrative"]["actions"] = [

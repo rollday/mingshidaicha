@@ -57,8 +57,9 @@ export function estimateDemoFee(fee: number): DemoFeeEstimate {
 
 /** 首屏那句话由纯函数生成，文案和比较基准都能被测试直接锁住。 */
 export function formatDemoFee(estimate: DemoFeeEstimate): string {
-  const annual = `${(estimate.annual_rate * 100).toFixed(1)}%`;
-  const base = `${(estimate.base_annual_rate * 100).toFixed(1)}%`;
-  const extra = `${estimate.extra_pp.toFixed(1)} 个百分点`;
+  // 与 S2 报告及 PPT 的 12.00% / 22.53% / 10.53 个百分点对齐到百分位。
+  const annual = `${(estimate.annual_rate * 100).toFixed(2)}%`;
+  const base = `${(estimate.base_annual_rate * 100).toFixed(2)}%`;
+  const extra = `${estimate.extra_pp.toFixed(2)} 个百分点`;
   return `另付费用合计 ${estimate.fee_total.toLocaleString('zh-CN')} 元（12 期），按明示表名义年化口径（月利率×12）折算约 ${annual}；同样口径下不计这笔服务费约 ${base}，两者相差 ${extra}。`;
 }
