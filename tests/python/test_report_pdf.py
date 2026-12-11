@@ -291,6 +291,45 @@ class ReportPdfTests(unittest.TestCase):
         self.assertIn("完整说明见附录局限", first_page)
         self.assertIn("第 13 页未纳入抽取与核查", whole.replace("\n", ""))
 
+    def test_known_only_comparison_reports_a_floor_instead_of_a_tolerance_breach(self):
+        payload = sample_payload()
+        report = payload["report"]
+        report["calculation"]["excluded_unspecified_fees"] = [
+            {"id": "guarantee", "name": "委托担保费", "payee": "某担保公司"},
+        ]
+        document = fitz.open(stream=create_report_pdf(payload), filetype="pdf")
+        first_page = document[0].get_text().replace("\n", "")
+        document.close()
+        # 已知金额只是下限：不能同一格里既判“超过比较容差”又说“需补齐后再判”。
+        self.assertIn("当前重算仅含已知金额下限（暂不含未载明金额的费用），是否与标注存在差异需补齐收费标准后再判", first_page)
+        self.assertNotIn("超过比较容差", first_page)
+        # 标签不能出现两层括号。
+        self.assertIn("借款成本（不含还本，仅含已知金额）", first_page)
+        self.assertNotIn("借款成本（不含还本）（仅含已知金额）", first_page)
+
+    def test_first_page_names_at_most_two_scanned_documents(self):
+        payload = sample_payload()
+        report = payload["report"]
+        report["omitted_visual_pages"] = [{
+            "document_id": f"doc-{index}", "document_index": index, "total_visual_pages": 13,
+            "transcribed_pages": list(range(1, 13)), "omitted_pages": [13],
+        } for index in range(1, 5)]
+        report["narrative"]["limitations"] = [
+            f"第 {index} 份扫描材料共 13 页需图像识别，本次仅识别前 12 页，第 13 页未纳入抽取与核查；请补传剩余页面或拆分后复核。"
+            for index in range(1, 5)
+        ]
+        document = fitz.open(stream=create_report_pdf(payload), filetype="pdf")
+        first_page = document[0].get_text().replace("\n", "").replace(" ", "")
+        whole = "\n".join(page.get_text() for page in document).replace("\n", "").replace(" ", "")
+        document.close()
+        self.assertIn("第1份材料第13页", first_page)
+        self.assertIn("第2份材料第13页", first_page)
+        self.assertNotIn("第3份材料", first_page)
+        self.assertIn("等4份材料有未识别扫描页", first_page)
+        # 附录保留全部明细，首页只做 2 份上限。
+        self.assertIn("第3份扫描材料", whole)
+        self.assertIn("第4份扫描材料", whole)
+
     def test_pending_counts_follow_substantive_group_and_list_suffixes(self):
         payload = sample_payload()
         report = payload["report"]

@@ -6,6 +6,7 @@ import type { LenderSearchResult } from './lender-search.ts';
 import type {Activity,ReportDraft} from '../shared/progress.ts';
 import {reportPrefix} from './report-stream.ts';
 import {pendingGroupOf,summarizeRules} from '../shared/rule-policy.ts';
+import { formatPageRanges } from '../shared/page-ranges.ts';
 import type { FeePrefill } from '../shared/fee-prefill.ts';
 
 export type Correction = { field: string; before: unknown; after: unknown; fee_id?: string; fee_name?: string };
@@ -102,23 +103,6 @@ function fallbackSummary(input: ReportInput): string {
     parts.push('上述支付合计与年化仅含已知金额，属成本下限；未载明费用的收费标准补齐前不能认定与披露一致。');
   }
   return parts.join(' ').slice(0, 1600);
-}
-
-/** 把页码折成“13–15、20”这种区间写法，报告里不堆一长串零散数字。 */
-export function formatPageRanges(pages: number[]): string {
-  const sorted = [...new Set(pages)].sort((left, right) => left - right);
-  const parts: string[] = [];
-  let start: number | null = null;
-  let previous: number | null = null;
-  const flush = () => { if (start !== null) parts.push(start === previous ? `${start}` : `${start}–${previous}`); };
-  for (const page of sorted) {
-    if (start === null) { start = page; previous = page; continue; }
-    if (page === (previous as number) + 1) { previous = page; continue; }
-    flush();
-    start = page; previous = page;
-  }
-  flush();
-  return parts.join('、');
 }
 
 /** 扫描件超出图像识别上限时，被跳过的页码必须写进报告局限，不能只打一条进度告警。 */

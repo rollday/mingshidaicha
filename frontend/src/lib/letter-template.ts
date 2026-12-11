@@ -8,6 +8,7 @@ import { decimal, percent } from './format.ts';
 import { dedupeEvidence } from './report-display.ts';
 import { ruleListGroups } from '../../../shared/rule-policy.ts';
 import { comparisonMethodLabel } from '../../../shared/apr-comparison.ts';
+import { formatPageRanges } from '../../../shared/page-ranges.ts';
 
 export type LetterKind = 'verify' | 'complaint';
 
@@ -115,7 +116,7 @@ export function buildLetter(
     ? [`当前重算年化未包含合同提及但未载明金额的费用（${excluded.map(fee => fee.name).join('、')}），真实综合成本只会更高，请一并补充说明。`]
     : [];
   const omittedNote = omitted.length
-    ? [`本次未核查的扫描页：${omitted.map(item => `第 ${item.document_index} 份材料第 ${item.omitted_pages.join('、')} 页`).join('；')}，请补传后由本人另行核对。`]
+    ? [`本次未核查的扫描页：${omitted.map(item => `第 ${item.document_index} 份材料第 ${formatPageRanges(item.omitted_pages)} 页`).join('；')}，请补传后由本人另行核对。`]
     : [];
 
   const asks = kind === 'verify'

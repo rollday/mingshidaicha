@@ -42,6 +42,37 @@ test('two aggregate APRs on one line conflict instead of keeping only the first'
   }
 });
 
+test('a parenthesised APR written before a bare one is not swallowed by pattern order', async () => {
+  // 前一条带（单利）、后一条普通写法：要按原文位置取第一个，不能按正则数组顺序取到后面的 18%。
+  const text = '个人贷款综合融资成本明示表\n年化综合融资成本（单利）12%，年化综合融资成本 18%';
+  const model = new CaseModel(config);
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'simple' } }),
+    evidence: [], questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'disclosure', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, null);
+  assert.equal(result.facts.disclosure.quoted_method, 'unknown');
+  assert(result.questions.some(question => question.field === 'disclosure.quoted_apr'));
+});
+
+test('a second APR on the same line keeps the original clause as its quote', async () => {
+  // 两条同为 12%，但后一条带（单利）：口径引文必须还是原文，不能变成 NFKC 之后的半角标点。
+  const text = '个人贷款综合融资成本明示表\n年化综合融资成本 12%，年化综合融资成本（单利）12%';
+  const model = new CaseModel(config);
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'unknown' } }),
+    evidence: [], questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'disclosure', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(result.facts.disclosure.quoted_method, 'simple');
+  const methodQuote = result.evidence.find(item => item.field === 'disclosure.quoted_method');
+  assert(methodQuote, '口径引文应存在');
+  assert(text.includes(methodQuote!.quote), methodQuote!.quote);
+  assert.match(methodQuote!.quote, /（单利）/);
+});
+
 test('extraction does not turn unproven missing disclosure into confirmed defects', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
   model.json = async () => ({

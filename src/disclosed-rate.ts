@@ -57,11 +57,24 @@ function monthlyPair(annual: string, monthly: string): boolean {
 /** 剩余文本里还有没有“综合融资成本/年化”这类标签，决定要不要继续找第二个年化。 */
 const nextRateHint = /综合(?:融资|资金)?成本|年化|总成本|APR/i;
 
-function parseMatch(quote: string, patterns: RegExp[]): { rate: Rate; trailing: string } | null {
-  const clean = quote.normalize('NFKC').replace(/[*【】\[\]]/g, '').replace(/\s+/g, ' ').trim();
-  const match = patterns.map(pattern => clean.match(pattern)).find(Boolean);
-  if (!match) return null;
-  const [, before = '', percent = '', trailing = ''] = match;
+const normalizeForMatch = (value: string) => value.normalize('NFKC').replace(/[*【】\[\]]/g, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * 取原文最靠前的那一处年化。不能按正则数组顺序取第一个命中：同一行里先出现
+ * “（单利）12%”、后出现普通写法时，无锚点的模式会匹配到后面的数字，把前面的丢掉。
+ * Rate.quote 一律回填未归一化的原分句，避免半角标点污染引文。
+ */
+function parseMatch(text: string, patterns: RegExp[], source: string = text): { rate: Rate; trailing: string } | null {
+  const clean = normalizeForMatch(text);
+  const matched = patterns
+    .map((pattern, order) => {
+      const match = clean.match(pattern);
+      return match ? { match, order, index: match.index ?? 0 } : null;
+    })
+    .filter((item): item is { match: RegExpMatchArray; order: number; index: number } => item !== null)
+    .sort((left, right) => left.index - right.index || left.order - right.order);
+  if (!matched.length) return null;
+  const [, before = '', percent = '', trailing = ''] = matched[0]!.match;
   const after = trailing.match(/^\s*[,、(（]?\s*(?:按)?(名义|复利|有效年化|单利|XIRR|按实际日期年化)/i)?.[1]
     ?? trailing.match(/^\s*[（(][^）)]*[,，、;；]\s*(名义|复利|有效年化|单利|XIRR)(?:口径|计息|年化)?[^）)]*[）)]/i)?.[1] ?? '';
   const stated = canonicalMethod(before || after);
@@ -74,7 +87,7 @@ function parseMatch(quote: string, patterns: RegExp[]): { rate: Rate; trailing: 
     rate: {
       value: digits.slice(0, -decimals) + (tail ? '.' + tail : ''),
       method: stated === 'unknown' && monthly && monthlyPair(percent, monthly) ? 'nominal' : stated,
-      quote,
+      quote: source,
     },
     trailing,
   };
@@ -89,12 +102,13 @@ function parseAllRates(quote: string, patterns: RegExp[]): Rate[] {
   const rates: Rate[] = [];
   let segment = quote;
   for (let guard = 0; guard < 8 && segment.trim(); guard += 1) {
-    const parsed = parseMatch(segment, patterns);
+    // 每一段都从原文头部之后的剩余文本继续找，但引文始终回填原始分句。
+    const parsed = parseMatch(segment, patterns, quote);
     if (!parsed) break;
     rates.push(parsed.rate);
     const rest = parsed.trailing;
     // 没有前进或后面不再出现年化标签就停，避免把“12%，另有服务费”读成两个年化。
-    if (!rest.trim() || rest.length >= segment.length || !nextRateHint.test(rest)) break;
+    if (!rest.trim() || rest.length >= normalizeForMatch(segment).length || !nextRateHint.test(rest)) break;
     segment = rest;
   }
   return rates;

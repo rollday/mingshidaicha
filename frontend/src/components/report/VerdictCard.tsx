@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { AuditReport } from '../../types/audit.ts';
 import { comparisonStatus, evaluatedMethodNames, unavailableComparisonLabels, unsupportedDisclosureHint } from '../../../../shared/apr-comparison.ts';
 import { ruleListGroups } from '../../../../shared/rule-policy.ts';
+import { formatPageRanges } from '../../../../shared/page-ranges.ts';
 import { decimal, methodNames, money, moneyPlain, percent } from '../../lib/format.ts';
 import {
   includedFeePhrase,
@@ -61,7 +62,9 @@ export function VerdictCard({ report }: { report: AuditReport }) {
 
   let lede: ReactNode = null;
   if (provisional) {
-    lede = <>披露年化是 {percent(quoted)}，计算口径待确认。先按单利试算约 {percent(computed)}，试算差额为 {decimal(gap)} 个百分点。</>;
+    lede = knownOnly
+      ? <>披露年化是 {percent(quoted)}，计算口径待确认。先按单利试算约 {percent(computed)}，仅含已知金额、暂不含未载明金额的费用，试算差额不等于最终差异。</>
+      : <>披露年化是 {percent(quoted)}，计算口径待确认。先按单利试算约 {percent(computed)}，试算差额为 {decimal(gap)} 个百分点。</>;
   } else if (canCompare && knownOnly) {
     // 已知金额只是成本下限：可以说“重算约多少”，不能说“差多少个百分点、存在差异”。
     lede = <>合同上写的年化是 {percent(quoted)}，按已知金额重算的{methodNames[method]}约 <mark className="hl-red">{percent(computed)}</mark>，暂不含未载明金额的费用（{excludedUnspecified.map((fee) => fee.name).join('、')}），是否与标注存在差异待补齐后再判。</>;
@@ -111,7 +114,7 @@ export function VerdictCard({ report }: { report: AuditReport }) {
           <div role="note" className="rounded-md border border-amber-line bg-amber-bg/70 p-3 text-sm leading-relaxed text-ink">
             <b>有扫描页本次没有核到：</b>
             {report.omitted_visual_pages.map((item) =>
-              `第 ${item.document_index} 份材料共 ${item.total_visual_pages} 页需图像识别，本次仅识别前 ${item.transcribed_pages.length} 页，第 ${pageRanges(item.omitted_pages)} 页未纳入抽取与核查。`).join('')}
+              `第 ${item.document_index} 份材料共 ${item.total_visual_pages} 页需图像识别，本次仅识别前 ${item.transcribed_pages.length} 页，第 ${formatPageRanges(item.omitted_pages)} 页未纳入抽取与核查。`).join('')}
             请补传剩余页面或拆分后复核。
           </div>
         ) : null}
@@ -126,7 +129,7 @@ export function VerdictCard({ report }: { report: AuditReport }) {
 
         <p className="text-base leading-relaxed text-ink">{lede}</p>
 
-        {comparison?.method_basis === 'method_invariant_bound' ? (
+        {!knownOnly && comparison?.method_basis === 'method_invariant_bound' ? (
           <p className="text-xs leading-relaxed text-mute">
             这里取的是{invariantNames.length ? invariantNames.join('、') : '已重算的几种口径'}中最保守的一端：无论明示表写的是其中哪种口径，差额都超过项目容差。
           </p>
@@ -176,8 +179,8 @@ export function VerdictCard({ report }: { report: AuditReport }) {
             {gap !== null ? <p className="text-xs text-mute">{knownOnly ? '按已知金额下限测算，非最终差异（未含未载明金额的费用）。' : `差 ${decimal(gap)} 个百分点。`}</p> : null}
           </div>
         ) : (
-          <p className="text-sm text-mute">未完成同口径比较。{provisional ? '已提供单利试算供参考' : reason ? unavailableComparisonLabels[reason] : '缺少完整比较结果'}
-            {computedRates.length ? `已重算：${computedRates.map((item) => `${item.label} ${item.value}`).join('、')}（其余口径未重算）。` : ''}</p>
+          <p className="text-sm text-mute">未完成同口径比较。{provisional ? '已提供单利试算供参考。' : reason ? `${unavailableComparisonLabels[reason]}。` : '缺少完整比较结果。'}
+            {computedRates.length ? `已重算：${computedRates.map((item) => `${item.label} ${item.value}`).join('、')}${computedRates.length < 4 ? '（其余口径未重算）' : ''}。` : ''}</p>
         )}
 
         {rates ? (
@@ -196,23 +199,9 @@ export function VerdictCard({ report }: { report: AuditReport }) {
   );
 }
 
-/** 页码折成“13–15、20”，和报告局限里的写法保持一致。 */
-function pageRanges(pages: number[]): string {
-  const sorted = [...new Set(pages)].sort((left, right) => left - right);
-  const parts: string[] = [];
-  let start: number | null = null;
-  let previous: number | null = null;
-  for (const page of sorted) {
-    if (start === null) { start = page; previous = page; continue; }
-    if (page === (previous as number) + 1) { previous = page; continue; }
-    parts.push(start === previous ? `${start}` : `${start}–${previous}`);
-    start = page; previous = page;
-  }
-  if (start !== null) parts.push(start === previous ? `${start}` : `${start}–${previous}`);
-  return parts.join('、');
-}
-
-function barWidth(value: string | null | undefined): string {  if (value == null) return '0%';
+/** 对比条宽度：年化 25% 即满格，避免个别异常值把条拉爆。 */
+function barWidth(value: string | null | undefined): string {
+  if (value == null) return '0%';
   const numeric = Number(decimal(value, 2, 2));
   if (!Number.isFinite(numeric)) return '0%';
   return `${Math.min(100, Math.max(0, numeric * 4))}%`;

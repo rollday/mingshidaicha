@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { config } from '../src/config.ts';
 import { commandSchema } from '../src/contracts.ts';
 import { caseFactsSchema } from '../src/domain.ts';
 import { CaseWorkflow, caseDifferences, remapFeeEvidence, batchVisualPages } from '../src/cases.ts';
-import { displayDecimal, formatPageRanges, generateReport, omittedVisualPagesNotice, type ReportInput } from '../src/report.ts';
+import { displayDecimal, generateReport, omittedVisualPagesNotice, type ReportInput } from '../src/report.ts';
+import { formatPageRanges } from '../shared/page-ranges.ts';
 import { CaseModel, locateQuote } from '../src/case-model.ts';
 import {LenderSearchService} from '../src/lender-search.ts';
 import {OfficialInfoService} from '../src/official-info.ts';
@@ -173,6 +178,41 @@ test('page ranges are collapsed for display', () => {
   assert.equal(formatPageRanges([3, 1, 2, 9]), '1–3、9');
   assert.deepEqual(omittedVisualPagesNotice([{ document_id: 'd', document_index: 2, total_visual_pages: 15, transcribed_pages: [1], omitted_pages: [14, 15] }]),
     ['第 2 份扫描材料共 15 页需图像识别，本次仅识别前 1 页，第 14–15 页未纳入抽取与核查；请补传剩余页面或拆分后复核。']);
+});
+
+test('a 13-page scanned PDF is truncated at page 12 and the skipped page is reported end to end', async (t) => {
+  // 现有用例是手工塞 omitted_visual_pages；这里走真实 parse_pdf，锁住 case.start 自己记录缺页的分支。
+  const dir = mkdtempSync(join(tmpdir(), 'mingshidaicha-scan-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pdf = join(dir, 'scan.pdf');
+  execFileSync(config.python, ['-c',
+    'import fitz, sys\ndoc = fitz.open()\nfor _ in range(13):\n    doc.new_page()\ndoc.save(sys.argv[1])', pdf]);
+
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  const batches: number[][] = [];
+  workflow.model.transcribe = async images => {
+    batches.push(images.map(image => image.page));
+    return images.map(image => ({ page: image.page, text: `第 ${image.page} 页扫描件：借款金额 10000 元，分 12 期还款。` }));
+  };
+  workflow.model.extract = async () => ({ facts: facts(), evidence: [], questions: [], conflicts: [] });
+  workflow.model.json = async (system, content) => modelWriting(system, content);
+
+  let review: any, report: any;
+  const emit = (type: string, data: any) => { if (type === 'case.review') review = data; if (type === 'report.result') report = data.report; };
+  const signal = new AbortController().signal;
+  const scanned = '00000000-0000-4000-8000-000000000013';
+  const document = (id: string) => id === scanned ? { path: pdf, mime: 'application/pdf' } : undefined;
+  await workflow.execute(commandSchema.parse({ type: 'case.start', request_id: 'a', documents: [{ document_id: scanned, role: 'contract' }] }) as any, signal, emit, document);
+
+  // 只把 1–12 页交给视觉模型，按 4 页一批切成 3 批，第 13 页不送。
+  assert.deepEqual(batches.map(batch => batch.length), [4, 4, 4]);
+  assert.deepEqual([...new Set(batches.flat())].sort((left, right) => left - right), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert(!batches.flat().includes(13));
+
+  await workflow.execute(commandSchema.parse({ type: 'case.confirm', request_id: 'b', case_id: review.case_id, expected_revision: 0, facts: facts() }) as any, signal, emit, document);
+  assert.deepEqual(report.omitted_visual_pages.map((item: any) => [item.document_index, item.omitted_pages]), [[1, [13]]]);
+  assert.equal(report.conclusion.information_incomplete, true);
+  assert(report.narrative.limitations.some((item: string) => item.includes('第 13 页未纳入抽取与核查')), report.narrative.limitations.join(' / '));
 });
 
 test('contract keeps a total ceiling while per-type limits stay with the server', () => {

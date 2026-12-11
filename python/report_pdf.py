@@ -400,7 +400,7 @@ def _append_calculation(story: list[Any], report: dict[str, Any], styles: dict[s
         ["还款计划合计（另付费用单列）", _money(summary.get("total_repayment"))],
         ["另付费用合计", _money(summary.get("total_additional_fees"))],
         ["预计实际支付" + suffix, _money(summary.get("total_payment"))],
-        ["借款成本（不含归还本金）" + suffix, _money(summary.get("total_cost"))],
+        ["借款成本（不含归还本金，仅含已知金额）" if known_only else "借款成本（不含归还本金）", _money(summary.get("total_cost"))],
     ]
     block.extend([
         Spacer(1, 7),
@@ -465,15 +465,19 @@ def _append_key_metrics(story: list[Any], report: dict[str, Any], styles: dict[s
                             if _number(results.get(key)) is not None]
             if alternatives:
                 gap += "。披露数值可能对应" + "、".join(alternatives) + "口径，请核对披露口径标注；这不是利率标错的认定。"
-    missing_note = "；当前重算仅含已知金额下限，需补齐未载明费用标准后再判差异" if known_only else ""
+    if known_only and complete:
+        # 仅含已知金额时差额只是成本下限，不能在同一格里既判“超过容差”又说“需补齐后再判”。
+        gap = "当前重算仅含已知金额下限（暂不含未载明金额的费用），是否与标注存在差异需补齐收费标准后再判。"
+    elif known_only:
+        gap = gap.rstrip("。") + "。当前重算仅含已知金额下限（暂不含未载明金额的费用），是否与标注存在差异需补齐收费标准后再判。"
     rows = [
         ["明示年化", f"{_percent(comparison.get('quoted_apr'))}（{_method(comparison.get('disclosed_method'))}）"],
         ["按材料重算", f"{_percent(recomputed)}（{method}）" if recomputed is not None else "暂不可用"],
-        ["比较差额", gap + missing_note],
+        ["比较差额", gap],
         ["还款计划合计（另付费用单列）", _money(summary.get("total_repayment"))],
         ["另付费用合计", _money(summary.get("total_additional_fees"))],
         ["预计实际支付" + suffix, _money(summary.get("total_payment"))],
-        ["借款成本（不含还本）" + suffix, _money(summary.get("total_cost"))],
+        ["借款成本（不含还本，仅含已知金额）" if known_only else "借款成本（不含还本）", _money(summary.get("total_cost"))],
     ]
     _section(story, "核心数字", styles)
     story.append(_data_table(["项目", "结果"], rows, [width * 0.36, width * 0.64], styles, repeat=False))
@@ -1049,11 +1053,13 @@ def create_report_pdf(payload: Any) -> bytes:
                 continue
             noticed.append(f"第 {_plain(item.get('document_index'), maximum=10)} 份材料第 {_page_ranges(item['omitted_pages'])} 页")
         if noticed:
-            story.append(_paragraph(
-                f"注意：{'；'.join(noticed)}未纳入本次抽取与核查，完整说明见附录局限。",
-                styles["small"],
-                maximum=800,
-            ))
+            # 首页只点名最多 2 份材料，其余汇总一句，防止多份缺页把首页挤爆；附录保留全部明细。
+            if len(noticed) <= 2:
+                text = f"注意：{'；'.join(noticed)}未纳入本次抽取与核查，完整说明见附录局限。"
+            else:
+                text = (f"注意：{'、'.join(noticed[:2])}等 {len(noticed)} 份材料有未识别扫描页，"
+                        "未纳入本次抽取与核查，完整页码见附录局限。")
+            story.append(_paragraph(text, styles["small"], maximum=800))
 
     _append_key_metrics(story, report, styles, width)
     _append_actions(story, report, styles, title="先做什么", limit=5)
