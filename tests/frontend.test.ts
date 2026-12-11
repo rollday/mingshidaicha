@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { once } from 'node:events';
 import { createBackend } from '../src/server.ts';
 import { config } from '../src/config.ts';
-import { CaseClient, applyEvent, initialState } from '../frontend/src/lib/case-client.ts';
+import { CaseClient, applyEvent, initialState, uploadMime } from '../frontend/src/lib/case-client.ts';
 import { decimal, money, percent, triState, shiftDecimal } from '../frontend/src/lib/format.ts';
 import { errorCopy } from '../frontend/src/lib/error-copy.ts';
 import { guessMaterialRole } from '../frontend/src/lib/upload-roles.ts';
@@ -69,6 +69,11 @@ test('frontend turns upload failures into actionable Chinese copy and keeps unkn
   assert.match(scanLimit.body, /5 页无法直接读取文字.*最多按图片识别 4 页.*可选中文字的 PDF/);
   assert.match(errorCopy({ code: 'VISION_PAGE_LIMIT', message: 'Too many image pages' }).body, /超过上限.*手工填写/);
   assert.equal(errorCopy({ code: 'DOCUMENT_LIMIT', message: '每个会话最多上传 5 份材料。' }).title, '材料份数超了');
+  // 限额按类型分开后，前端文案不能再用旧的“一次最多 5 份”盖掉服务端的真实规则。
+  const limit = errorCopy({ code: 'DOCUMENT_LIMIT', message: 'too many documents' }).body;
+  assert.equal(limit.includes('PDF 最多 5 份'), true);
+  assert.equal(limit.includes('图片最多 10 张'), true);
+  assert.equal(limit.includes('一次最多 5 份材料'), false);
   assert.equal(errorCopy({ code: 'MODEL_INVALID_FIELDS', message: '业务事实抽取未通过结构校验，请重试或手工录入。' }).body, '业务事实抽取未通过结构校验，请重试或手工录入。');
   assert.equal(errorCopy({ code: 'PYTHON_PROTOCOL_ERROR', message: 'Worker crashed' }).body.includes('开发者'), true);
 });
@@ -80,6 +85,19 @@ test('guessMaterialRole types common material names and falls back to unknown', 
   assert.equal(guessMaterialRole('合同+明示表扫描件.pdf'), 'disclosure');
   assert.equal(guessMaterialRole('IMG_2043.jpg'), 'other');
   assert.equal(guessMaterialRole('2026-09 银行放款截图.PNG'), 'other');
+});
+
+test('拖拽上传在缺失 MIME 时按后缀补齐，不再落到 octet-stream', () => {
+  const file = (name: string, type: string) => new File([new Uint8Array([0x89, 0x50])], name, { type });
+  // Windows 拖拽常见：file.type 是空串，只靠后缀。
+  assert.equal(uploadMime(file('截图.PNG', '')), 'image/png');
+  assert.equal(uploadMime(file('photo.jpg', '')), 'image/jpeg');
+  assert.equal(uploadMime(file('合同.pdf', '')), 'application/pdf');
+  assert.equal(uploadMime(file('scan.jpeg', '')), 'image/jpeg');
+  // 浏览器给了类型就照用；认不出的后缀才退回 octet-stream。
+  assert.equal(uploadMime(file('a.png', 'image/png')), 'image/png');
+  assert.equal(uploadMime(file('README.txt', '')), 'application/octet-stream');
+  assert.equal(uploadMime(file('无后缀', '')), 'application/octet-stream');
 });
 
 test('frontend never shows a machine-string error to the user', () => {
