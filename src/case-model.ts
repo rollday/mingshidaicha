@@ -39,9 +39,10 @@ function verifyExtractionEvidence(output: CaseExtraction, materials: SourceMater
   return output;
 }
 
+const RETRY_BASE_MS = 250;
+
 export class CaseModel {
-  settings: Config;
-  client?: OpenAI;
+  settings: Config;  client?: OpenAI;
   constructor(settings: Config) {
     this.settings = settings;
     if (settings.apiKey) this.client = new OpenAI({ apiKey: settings.apiKey, baseURL: settings.baseURL, timeout: settings.modelTimeout, maxRetries: 0 });
@@ -84,15 +85,31 @@ export class CaseModel {
   }
 
   async json(system: string, content: string | ChatCompletionContentPart[], signal: AbortSignal, progress: (bytes: number) => void, onDelta?: (delta:string)=>void, onRetry?: () => void, retryBudget: { remaining: number } = { remaining: 1 }): Promise<unknown> {
-    try {
-      return await this.jsonOnce(system, content, signal, progress, onDelta);
-    } catch (error) {
-      if (signal.aborted) throw new AppError('TASK_CANCELLED', '任务已取消。', 499);
-      if (!(error instanceof AppError) || error.code !== 'MODEL_INVALID_JSON' || retryBudget.remaining <= 0) throw error;
-      retryBudget.remaining--;
-      onRetry?.();
-      return this.jsonOnce(system, content, signal, progress, onDelta);
+    // 一次网络抖动或 429 不该让整份材料作废：对可重试错误退避重试一次，
+    // 预算与结构校验共用，保证整条链路最多两次请求。
+    for (;;) {
+      try {
+        return await this.jsonOnce(system, content, signal, progress, onDelta);
+      } catch (error) {
+        if (signal.aborted) throw new AppError('TASK_CANCELLED', '任务已取消。', 499);
+        const retryable = error instanceof AppError
+          && (error.code === 'MODEL_INVALID_JSON' || error.code === 'MODEL_RATE_LIMIT' || error.code === 'MODEL_UNAVAILABLE');
+        if (!retryable || retryBudget.remaining <= 0) throw error;
+        retryBudget.remaining--;
+        onRetry?.();
+        await this.backoff(retryBudget.remaining, signal);
+      }
     }
+  }
+
+  private backoff(remaining: number, signal: AbortSignal): Promise<void> {
+    const delay = RETRY_BASE_MS * 2 ** Math.max(0, 1 - remaining) + Math.floor(Math.random() * 100);
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(new AppError('TASK_CANCELLED', '任务已取消。', 499));
+      const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, delay);
+      const onAbort = () => { clearTimeout(timer); reject(new AppError('TASK_CANCELLED', '任务已取消。', 499)); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   async extract(materials: SourceMaterial[], context: { is_student?: boolean | null; purpose?: string } | undefined,
@@ -155,16 +172,31 @@ funds_to为borrower/training_provider/third_party/unknown；marketing_phrases仅
       fee.included_in_cashflows = suggestion.value;
       resolved.add(suggestion.field);
     }
+    const feeSuggestions: NonNullable<CaseExtraction['fee_suggestions']> = [];
     for (const [index, fee] of output.facts.fees.entries()) {
       const field = `fees[${index}].included_in_cashflows`;
       if (fee.contingent === true || resolved.has(field)) continue;
+      const modelReading = fee.included_in_cashflows;
       // Unsupported false is as capable of double-counting as unsupported true
       // is of omitting a fee. Model guesses in either direction stay unknown.
       fee.included_in_cashflows = null;
       if (!output.questions.some(item => item.field.replace(/^facts\./, '') === field)) {
         output.questions.push({ field, question: `请核对“${fee.name}”是否已体现在所填到账或还款额中，现有原文尚不能确定计入方式。` });
       }
+      // Keep the model's own reading as a labelled hint only: the confirmed
+      // value stays null so nothing is booked without the reader's click.
+      const quoted = output.evidence.some(item => item.field.replace(/^facts\./, '') === field);
+      const conflicting = output.conflicts.some(conflict => {
+        const path = conflict.field.replace(/^facts\./, '');
+        return ['loan', 'fees', `fees[${index}]`].some(prefix =>
+          path === prefix || path.startsWith(prefix + '.') || path.startsWith(prefix + '['));
+      });
+      if (typeof modelReading === 'boolean' && quoted && !conflicting) {
+        feeSuggestions.push({ fee_id: fee.id, suggested_value: modelReading,
+          reason: `按合同原文更可能「${modelReading ? '算在里面' : '另收'}」，点按钮即确认，也可以改选另一项。` });
+      }
     }
+    if (feeSuggestions.length) output.fee_suggestions = feeSuggestions;
     output.questions = output.questions.filter(item => !resolved.has(item.field.replace(/^facts\./, '')));
     // Absence in the supplied material is not itself proof of a missing item.
     // Require an explicit negative statement before turning extraction into a

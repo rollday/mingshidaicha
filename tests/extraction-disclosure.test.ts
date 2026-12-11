@@ -22,6 +22,7 @@ test('source-backed disclosure keeps the APR, confirms its method when stated an
   }
 });
 import { config } from '../src/config.ts';
+import { samples } from '../src/samples.ts';
 
 test('extraction does not turn unproven missing disclosure into confirmed defects', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
@@ -120,4 +121,45 @@ test('parenthesised method qualifiers after a comma are recognised without inven
     const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: line }] }], undefined, new AbortController().signal, () => {});
     assert.equal(result.facts.disclosure.quoted_method, method, line);
   }
+});
+
+test('a mid-line nominal total cost clause in the S2 sample is grounded instead of erased', async () => {
+  const s2 = samples.find(sample => sample.id === 'S2')!;
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({ facts: caseFactsSchema.parse({}), evidence: [], questions: [], conflicts: [] });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: s2.text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(result.facts.disclosure.quoted_method, 'nominal');
+  const quote = result.evidence.find(e => e.field === 'disclosure.quoted_apr');
+  assert(quote);
+  assert(s2.text.includes(quote!.quote));
+  assert.match(quote!.quote, /名义年化综合融资成本12%/);
+});
+
+test('a model rate quote survives when the wording escapes the pattern but the percentage matches', async () => {
+  const text = '第七条：本笔贷款按一次性收取方式计费，综合成本折算为13.5%（具体以放款日为准）。';
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.135', quoted_method: 'unknown' } }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote: '综合成本折算为13.5%' }],
+    questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, '0.135');
+  assert(result.evidence.some(e => e.field === 'disclosure.quoted_apr' && e.quote === '综合成本折算为13.5%'));
+  assert(result.questions.some(q => q.field === 'disclosure.quoted_method'));
+  assert(!result.questions.some(q => q.field === 'disclosure.quoted_apr'));
+});
+
+test('a model rate quote is still erased when no quoted percentage matches its value', async () => {
+  const text = '第七条：本笔贷款按一次性收取方式计费，综合成本折算为13.5%（具体以放款日为准）。';
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.2', quoted_method: 'nominal' } }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote: '综合成本折算为13.5%' }],
+    questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(result.facts.disclosure.quoted_apr, null);
+  assert(result.questions.some(q => q.field === 'disclosure.quoted_apr'));
 });

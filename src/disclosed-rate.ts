@@ -4,18 +4,41 @@ type Method = CaseFacts['disclosure']['quoted_method'];
 type Rate = { value: string; method: Method; quote: string };
 type RateSource = Rate & { material: SourceMaterial; page: number };
 
-const annualTotal = /^(?:借款)?(?:正常履约)?(?:年化综合(?:融资|资金)成本(?:率)?|综合(?:融资|资金)成本\s*(?:[（(]?年化(?:利率)?[）)]?|率)|(?:明示|披露)(?:综合融资成本)?年化(?:利率)?)\s*[:：]?\s*(?:\((名义|复利|单利|XIRR)\)\s*)?(\d{1,6}(?:\.\d{1,18})?)\s*%(.*)$/i;
+// Table cells and clauses put the basis word either before the label
+// ("正常履约名义年化综合融资成本12%") or after it in parentheses
+// ("年化综合融资成本（单利）12%"). Both keep the same three capture groups.
+const totalLabel = '(?:年化综合(?:融资|资金)?成本(?:率)?|综合(?:融资|资金)?成本\\s*(?:[（(]?年化(?:利率)?[）)]?|率)|综合年化(?:利率|成本(?:率)?)|(?:明示|披露)(?:综合融资成本)?年化(?:利率)?)';
+const annualTotalBefore = new RegExp('((?:名义|复利|有效年化|有效|单利|XIRR|按实际日期年化)?)\\s*(?:正常履约|按合同约定)?\\s*' + totalLabel +
+  '\\s*[:：]?\\s*(\\d{1,6}(?:\\.\\d{1,18})?)\\s*%(.*)$', 'i');
+const annualTotalParen = new RegExp('(?:正常履约|按合同约定)?\\s*' + totalLabel +
+  '\\s*[:：]?\\s*\\((名义|复利|单利|XIRR)\\)\\s*(\\d{1,6}(?:\\.\\d{1,18})?)\\s*%(.*)$', 'i');
 const englishTotal = /^disclosed\s+(?:(nominal|effective|simple|xirr)\s+)?annual\s+total\s+financing\s+cost\s*:\s*(\d{1,6}(?:\.\d{1,18})?)\s*%(.*)$/i;
-const annual = /^(?:贷款利息\s*)?年化(?:利率)?\s*[:：]?\s*(?:\((名义|复利|单利|XIRR)\)\s*)?(\d{1,6}(?:\.\d{1,18})?)\s*%(.*)$/i;
+const annual = /(?:贷款利息\s*)?年化(?:利率)?\s*[:：]?\s*(?:\((名义|复利|单利|XIRR)\)\s*)?(\d{1,6}(?:\.\d{1,18})?)\s*%(.*)$/i;
 const tableTitle = /^\s*(?:个人(?:消费)?贷款)?综合(?:融资|资金)成本明示表\s*$/m;
 const rateFields = new Set(['disclosure.quoted_apr', 'disclosure.quoted_method']);
 
 function canonicalMethod(label: string): Method {
   if (/^(?:nominal|名义)/i.test(label)) return 'nominal';
-  if (/^(?:effective|复利|有效年化)/i.test(label)) return 'effective';
+  if (/^(?:effective|复利|有效年化|有效)/i.test(label)) return 'effective';
   if (/^(?:simple|单利)/i.test(label)) return 'simple';
   if (/^(?:xirr|按实际日期年化)/i.test(label)) return 'xirr';
   return 'unknown';
+}
+
+const normalize = (value: string) => value.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') || '0';
+/** Move the decimal point left so "12.00" percent becomes the stored decimal "0.12". */
+function shiftLeft(value: string, places: number): string {
+  const [whole = '', fraction = ''] = value.split('.');
+  const padded = whole.padStart(places, '0');
+  const cut = padded.length - places;
+  return normalize((padded.slice(0, cut) || '0') + '.' + padded.slice(cut) + fraction);
+}
+/** Split one text line into sentences so a clause buried mid-line is still read. */
+function clauses(line: string): string[] {
+  // A joined label/value pair from a PDF table must stay intact.
+  if (line.includes('\n')) return [line];
+  const parts = line.split(/[。；;]/).map(part => part.trim()).filter(Boolean);
+  return parts.length ? parts : [line];
 }
 
 function monthlyPair(annual: string, monthly: string): boolean {
@@ -58,7 +81,7 @@ function rateLines(pageText: string): { text: string; start: number }[] {
   const starts: number[] = [];
   let offset = 0;
   for (const line of lines) { starts.push(offset); offset += line.length + 1; }
-  const labelOnly = /^[\s*【】\[】]*(?:借款)?(?:正常履约)?(?:年化综合(?:融资|资金)成本(?:率)?|综合(?:融资|资金)成本\s*(?:[（(]?年化(?:利率)?[）)]?|率)|(?:明示|披露)(?:综合融资成本)?年化(?:利率)?)\s*[:：]?\s*$/i;
+  const labelOnly = new RegExp('^[\\s*【】\\[\\]]*(?:(?:正常履约|按合同约定)\\s*)?(?:(?:名义|复利|有效年化|有效|单利|XIRR|按实际日期年化)\\s*)?' + totalLabel + '\\s*[:：]?\\s*$', 'i');
   const rateLine = /^\s*\d{1,6}(?:\.\d{1,18})?\s*%/;
   const out: { text: string; start: number }[] = [];
   for (let index = 0; index < lines.length; index++) {
@@ -78,8 +101,10 @@ export function groundDisclosedRate(extraction: CaseExtraction, materials: Sourc
   for (const material of materials) {
     for (const page of material.pages) {
       for (const line of rateLines(page.text)) {
-        const total = parseRate(line.text, [annualTotal, englishTotal]);
-        if (total) totals.push({ ...total, material, page: page.page });
+        for (const clause of clauses(line.text)) {
+          const total = parseRate(clause, [annualTotalBefore, annualTotalParen, englishTotal]);
+          if (total) { totals.push({ ...total, material, page: page.page }); break; }
+        }
       }
       if (potentialNormalFees || !tableTitle.test(page.text)) continue;
       const none = /^(?:其他息费|其他费用)\s*\n\s*无\s*$/m.test(page.text);
@@ -93,21 +118,37 @@ export function groundDisclosedRate(extraction: CaseExtraction, materials: Sourc
   }
 
   // A verified model quotation may join a label and value split by a PDF line break.
-  for (const item of extraction.evidence.filter(item => rateFields.has(item.field))) {
+  const modelRateEvidence = extraction.evidence.filter(item => rateFields.has(item.field.replace(/^facts\./, '')));
+  for (const item of modelRateEvidence) {
     const material = materials.find(source => source.id === item.document_id);
     if (!material || item.page === null) continue;
-    const rate = parseRate(item.quote, [annualTotal, englishTotal]);
-    if (rate) totals.push({ ...rate, material, page: item.page });
+    for (const clause of clauses(item.quote)) {
+      const rate = parseRate(clause, [annualTotalBefore, annualTotalParen, englishTotal]);
+      if (rate) { totals.push({ ...rate, material, page: item.page }); break; }
+    }
   }
   const candidates = totals.length ? totals : interestOnly;
   const values = new Set(candidates.map(item => item.value));
   const methods = new Set(candidates.map(item => item.method).filter(method => method !== 'unknown'));
   const quote = values.size === 1 ? candidates[0] : undefined;
-  const method: Method = quote && methods.size === 1 ? [...methods][0]! : 'unknown';
   const hadRate = extraction.facts.disclosure.quoted_apr !== null;
-  extraction.facts.disclosure.quoted_apr = quote?.value ?? null;
-  extraction.facts.disclosure.quoted_method = method;
-  const removed = new Set(extraction.evidence.filter(item => rateFields.has(item.field)).map(item => item.id));
+  const hadMethod = extraction.facts.disclosure.quoted_method;
+  // Third-level check: the pattern may miss an unusual wording, but the model
+  // still quoted the exact percentage from the same source. Keep it rather than
+  // erasing a value the reader can see in the material.
+  let preserved: Evidence[] = [];
+  let kept: string | null = null;
+  if (!quote && values.size === 0 && hadRate) {
+    const target = normalize(extraction.facts.disclosure.quoted_apr!);
+    const hit = modelRateEvidence.find(item => [...item.quote.normalize('NFKC').matchAll(/(\d{1,6}(?:\.\d{1,18})?)\s*%/g)]
+      .some(match => shiftLeft(match[1]!, 2) === target));
+    if (hit) { preserved = [hit]; kept = extraction.facts.disclosure.quoted_apr; }
+  }
+  const method: Method = quote ? (methods.size === 1 ? [...methods][0]! : 'unknown') : hadMethod;
+  extraction.facts.disclosure.quoted_apr = quote?.value ?? kept;
+  extraction.facts.disclosure.quoted_method = quote || kept !== null ? method : 'unknown';
+  const preservedIds = new Set(preserved.map(item => item.id));
+  const removed = new Set(modelRateEvidence.filter(item => !preservedIds.has(item.id)).map(item => item.id));
   extraction.evidence = extraction.evidence.filter(item => !removed.has(item.id));
   for (const conflict of extraction.conflicts) conflict.evidence_ids = conflict.evidence_ids.filter(id => !removed.has(id));
   const addEvidence = (field: string, item: RateSource) => {
@@ -122,10 +163,10 @@ export function groundDisclosedRate(extraction: CaseExtraction, materials: Sourc
     const methodSource = candidates.find(item => item.method === method);
     if (method !== 'unknown' && methodSource) addEvidence('disclosure.quoted_method', methodSource);
   }
-  if (values.size > 1 || (!quote && hadRate)) {
+  if (values.size > 1 || (!quote && hadRate && kept === null)) {
     extraction.questions.push({ field: 'disclosure.quoted_apr', question: '请核对材料中披露的综合融资成本年化及其适用范围。' });
   }
-  if (quote && method === 'unknown' && !extraction.questions.some(question => question.field === 'disclosure.quoted_method')) {
+  if ((quote || kept !== null) && method === 'unknown' && !extraction.questions.some(question => question.field === 'disclosure.quoted_method')) {
     extraction.questions.push({ field: 'disclosure.quoted_method', question: '材料中的这项年化采用什么计算口径？' });
   }
 }

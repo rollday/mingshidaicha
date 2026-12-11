@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import re
@@ -20,7 +20,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import HRFlowable, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import HRFlowable, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 try:
     from .pdf_tools import PdfError
@@ -29,6 +29,14 @@ except ImportError:  # Support direct execution from the python directory.
 
 
 _FONT_PATH = Path("/usr/share/fonts/truetype/arphic/uming.ttc")
+# Windows hosts have no arphic package; a system CJK TrueType face keeps the
+# embedded-font guarantee without adding a dependency.
+_PLATFORM_FONT_PATHS = (
+    Path("C:/Windows/Fonts/msyh.ttc"),
+    Path("C:/Windows/Fonts/simhei.ttf"),
+    Path("C:/Windows/Fonts/simsun.ttc"),
+    Path("/System/Library/Fonts/STHeiti Light.ttc"),
+)
 _REGULAR = "Arphic-UMing"
 _BOLD = _REGULAR
 _FONTS_READY = False
@@ -92,6 +100,57 @@ _SOURCE_STATUS = {
     "no_indexed_results": "未检索到相关索引页面",
     "unavailable": "本次检索未完成",
 }
+# 更正记录必须用中文讲清“改的是哪一项”，不能直接暴露 loan.disbursed 这类内部路径。
+_FIELD_LABELS = {
+    "loan.principal": "贷款本金",
+    "loan.disbursed": "实际到账金额",
+    "loan.start_date": "放款日期",
+    "loan.period_payment": "每期还本息",
+    "loan.term_periods": "还款期数",
+    "loan.periods_per_year": "每年还款期数",
+    "loan.nominal_apr": "合同名义年利率",
+    "loan.repay_method": "还款方式",
+    "disclosure.quoted_apr": "明示表标注年化",
+    "disclosure.quoted_method": "明示表年化口径",
+    "disclosure.present": "是否提供明示表",
+    "disclosure.items_complete": "明示表栏目是否齐全",
+    "disclosure.contingent_disclosed": "或有费用是否披露",
+    "borrower.is_student": "借款人是否在校学生",
+    "borrower.purpose": "借款用途",
+    "lender.name": "放贷方名称",
+    "lender.type": "放贷方类型",
+    "lender.licensed": "是否持牌",
+    "lender.internet_consumer_loan": "是否互联网消费贷款",
+    "lender.internet_assisted": "是否互联网助贷",
+    "funds_to": "资金流向",
+    "marketing_phrases": "营销话术",
+}
+_FEE_FIELD_LABELS = {
+    "name": "名称", "amount": "金额", "timing": "发生时间", "payee": "收取主体", "payee_type": "收取主体类型",
+    "in_disclosure": "列在明示表", "included_in_cashflows": "是否已含在到账或还款额中",
+    "included_in_disclosed_cost": "计入明示年化", "contingent": "或有费用", "period": "指定期次",
+}
+_REPAYMENT_FIELD_LABELS = {"amount": "还款金额", "date": "还款日期", "period": "期次"}
+_ENUM_LABELS = {
+    "bank": "银行", "consumer_finance": "消费金融公司", "microloan": "小额贷款公司", "platform": "平台",
+    "other": "其他", "unknown": "待确认",
+    "equal_installment": "等额本息", "equal_principal": "等额本金", "interest_only": "先息后本",
+    "bullet": "到期一次还本付息", "schedule": "按还款计划",
+    "nominal": "名义年化", "effective": "复利年化", "simple": "单利年化", "xirr": "按实际日期年化",
+    "upfront": "放款时收取", "per_period": "每期收取", "at_maturity": "到期收取", "specific_period": "指定期收取",
+    "borrower": "借款人", "training_provider": "培训机构", "third_party": "第三方",
+}
+_PREFILL_RULES = {
+    "U_NET_NAMED": "原文明示从到账金额中扣除此项费用",
+    "P_TOTAL_NAMED": "原文明示每期还款额已经包含此项费用",
+    "U_SEPARATE_NAMED": "原文明示此项费用在实际到账之外另收",
+    "N_SEPARATE_NAMED": "原文明示此项费用在每期还款之外另收",
+    "A1_VERIFIED_ANNUITY": "先按本金、利率和期数独立复核每期本息，再确认此项为额外每期收费",
+    "sep-explicit": "原文明示此项费用需要另行支付",
+    "separate-explicit": "原文明示此项费用需要另行支付",
+    "fee-included-explicit": "原文明示每期还款额已经包含此项费用",
+    "net-disbursement": "原文明示已从到账净额中扣除此项费用",
+}
 
 
 def _find_font(system_path: Path, home: Path) -> Path | None:
@@ -99,11 +158,15 @@ def _find_font(system_path: Path, home: Path) -> Path | None:
     return next((path for path in (system_path, user_path) if path.is_file()), None)
 
 
+def _find_platform_font() -> Path | None:
+    return next((path for path in _PLATFORM_FONT_PATHS if path.is_file()), None)
+
+
 def _register_fonts() -> None:
     global _FONTS_READY
     if _FONTS_READY:
         return
-    font_path = _find_font(_FONT_PATH, Path.home())
+    font_path = _find_font(_FONT_PATH, Path.home()) or _find_platform_font()
     if font_path is None:
         raise PdfError("PDF_FONT_MISSING", "缺少简体中文 TrueType 字体，请安装 fonts-arphic-uming 或运行 scripts/setup-pdf-font.sh。")
     try:
@@ -168,13 +231,22 @@ def _percent(value: Any) -> str:
     return "待确认" if value is None else _formatted_number(value, shift=2) + "%"
 
 
+def _shanghai_zone() -> Any:
+    """IANA zone when the host ships tzdata; 中国无夏令时，固定 +08:00 等价。"""
+    try:
+        return ZoneInfo("Asia/Shanghai")
+    except Exception:
+        return timezone(timedelta(hours=8))
+
+
 def _timestamp(value: Any) -> str:
     text = _plain(value, fallback="时间待确认", maximum=100)
     try:
+        zone = _shanghai_zone()
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
-        return parsed.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+            parsed = parsed.replace(tzinfo=zone)
+        return parsed.astimezone(zone).strftime("%Y-%m-%d %H:%M")
     except (ValueError, TypeError):
         return text
 
@@ -352,6 +424,8 @@ def _append_key_metrics(story: list[Any], report: dict[str, Any], styles: dict[s
         ["明示年化", f"{_percent(comparison.get('quoted_apr'))}（{_method(comparison.get('disclosed_method'))}）"],
         ["按材料重算", f"{_percent(recomputed)}（{method}）" if recomputed is not None else "暂不可用"],
         ["比较差额", gap],
+        ["还款计划合计（另付费用单列）", _money(summary.get("total_repayment"))],
+        ["另付费用合计", _money(summary.get("total_additional_fees"))],
         ["预计实际支付", f"{_money(summary.get('total_payment'))}（还款计划 {_money(summary.get('total_repayment'))} + 另付费用 {_money(summary.get('total_additional_fees'))}）"],
         ["借款成本（不含还本）", _money(summary.get("total_cost"))],
     ]
@@ -410,7 +484,9 @@ def _append_fee_prefills(story: list[Any], report: dict[str, Any], styles: dict[
     by_id = {str(fee.get("id")): fee for fee in fees if isinstance(fee, dict)}
     evidence = report.get("evidence", [])
     evidence_by_id = {str(item.get("id")): item for item in evidence if isinstance(item, dict)}
+    labels = _document_labels(report)
     treatments = {"in_period_payment": "已含在还款额中", "deducted_from_disbursement": "已在到账净额中扣除", "separate_charge": "另计入现金流"}
+    seen_quotes: set[tuple[str, Any, str]] = set()
     for prefill in prefills[:200]:
         if not isinstance(prefill, dict):
             continue
@@ -418,20 +494,35 @@ def _append_fee_prefills(story: list[Any], report: dict[str, Any], styles: dict[
         fee = by_id.get(fee_id)
         field = str(prefill.get("field", "")).rsplit(".", 1)[-1]
         status = "预填后费用已删除" if fee is None else "按原文预填" if fee.get(field) is prefill.get("value") else "预填后已修改"
-        name = _plain(fee.get("name"), maximum=300) if fee else f"已删除费用（{fee_id}）"
+        name = _plain(fee.get("name"), maximum=300) if fee else "已删除的费用"
         treatment = treatments.get(prefill.get("treatment"), "计入方式待确认")
         story.append(_paragraph(f"{name} · {status}；初始预填：{treatment}", styles["subsection"], maximum=700))
-        story.append(_paragraph(f"预填规则：{_plain(prefill.get('rule_id'), maximum=100)}；原因：{_plain(prefill.get('reason'), maximum=3000)}", styles["body"], maximum=3300))
+        rule = _PREFILL_RULES.get(_plain(prefill.get("rule_id"), fallback="", maximum=100), "原文出现明确的费用计入说明")
+        story.append(_paragraph(f"识别依据：{rule}；说明：{_plain(prefill.get('reason'), maximum=3000)}", styles["body"], maximum=3300))
         if fee is not None:
             story.append(_paragraph(f"当前计入方式：{_fee_accounting(fee)}", styles["small"]))
         ids = prefill.get("evidence_ids", [])
         linked = [evidence_by_id[str(item)] for item in ids if str(item) in evidence_by_id] if isinstance(ids, list) else []
+        shown = 0
+        repeated = 0
         for item in linked[:20]:
-            page = "" if item.get("page") is None else f"，第 {_plain(item.get('page'))} 页"
+            page = None if item.get("page") is None else _plain(item.get("page"))
+            quote_text = _plain(item.get("quote"), fallback="", maximum=3000)
+            key = (_doc_label(labels, item.get("document_id")), page, quote_text.strip())
+            if key in seen_quotes:
+                repeated += 1
+                continue
+            seen_quotes.add(key)
+            shown += 1
+            page_text = "" if page is None else f"，第 {page} 页"
             transcript = "，图像转录，待核对" if item.get("source_type") == "vision_transcript" else ""
-            story.append(_paragraph(f"材料 {_plain(item.get('document_id'), maximum=100)}{page}{transcript} 原文：{_plain(item.get('quote'), maximum=3000)}", styles["small"], maximum=3300))
-        if not linked:
-            story.append(_paragraph("原文摘录暂不可用，请核对原始材料。", styles["small"]))
+            story.append(_paragraph(f"{_doc_label(labels, item.get('document_id'))}{page_text}{transcript} 原文：{quote_text}", styles["small"], maximum=3300))
+        if not shown:
+            # 同一段原文被两项费用共用时，第二次不再重复排版，但它是已展示过的，
+            # 不能报成“摘录不可用”。
+            story.append(_paragraph(
+                "原文与前面已列出的同一材料摘录相同，见上方。" if repeated else "原文摘录暂不可用，请核对原始材料。",
+                styles["small"]))
 
 
 
@@ -590,14 +681,87 @@ def _append_rules(story: list[Any], report: dict[str, Any], payload: dict[str, A
             story.append(_paragraph(f"材料摘录{page_text}{transcript}：{_plain(item.get('quote'), maximum=2400)}", styles["small"], maximum=2600))
 
 
+def _document_labels(report: dict[str, Any]) -> dict[str, str]:
+    """Number materials by first appearance; never print a raw document id."""
+    labels: dict[str, str] = {}
+    uploaded = 0
+    evidence = report.get("evidence") if isinstance(report.get("evidence"), list) else []
+    for item in evidence:
+        if not isinstance(item, dict):
+            continue
+        document_id = str(item.get("document_id", ""))
+        if not document_id or document_id in labels:
+            continue
+        # 粘贴材料不占用上传材料的序号，和网页端的编号保持一致。
+        if document_id == "text":
+            labels[document_id] = "粘贴材料"
+            continue
+        uploaded += 1
+        labels[document_id] = f"材料 {uploaded}"
+    return labels
+
+
+def _doc_label(labels: dict[str, str], document_id: Any) -> str:
+    key = str(document_id or "")
+    if key in ("", "None"):
+        return "材料"
+    if key == "text":
+        return "粘贴材料"
+    return labels.get(key, "上传材料")
+
+
+def _field_label(field: str) -> str:
+    plain = _plain(field, fallback="", maximum=300).replace("facts.", "", 1)
+    if plain in _FIELD_LABELS:
+        return _FIELD_LABELS[plain]
+    fee = re.fullmatch(r"fees\[(\d+)\](?:\.(.+))?", plain)
+    if fee:
+        label = _FEE_FIELD_LABELS.get(fee.group(2) or "", fee.group(2) or "费用项目")
+        return f"第 {int(fee.group(1)) + 1} 项费用 · {label}"
+    repayment = re.fullmatch(r"repayments\[(\d+)\](?:\.(.+))?", plain)
+    if repayment:
+        label = _REPAYMENT_FIELD_LABELS.get(repayment.group(2) or "", repayment.group(2) or "还款记录")
+        return f"第 {int(repayment.group(1)) + 1} 笔还款 · {label}"
+    return "该项信息"
+
+
+def _enum_text(value: Any) -> str | None:
+    if isinstance(value, str) and value in _ENUM_LABELS:
+        return _ENUM_LABELS[value]
+    return None
+
+
+def _describe_correction_object(value: dict[str, Any], field: str) -> str:
+    """Describe a fee/repayment object in Chinese instead of dumping JSON."""
+    labels = _REPAYMENT_FIELD_LABELS if "repayments" in field else _FEE_FIELD_LABELS
+    pairs: list[str] = []
+    for key, label in labels.items():
+        if key not in value or value[key] is None:
+            continue
+        item = value[key]
+        if isinstance(item, bool):
+            shown = "是" if item else "否"
+        elif isinstance(item, str):
+            shown = _enum_text(item) or (_money(item) if re.fullmatch(r"-?\d+(?:\.\d+)?", item) and re.search(r"amount|principal|disbursed|payment", key) else item)
+        else:
+            shown = _plain(item, fallback="待确认", maximum=200)
+        pairs.append(f"{label} {shown}")
+    return "；".join(pairs) if pairs else "待确认"
+
+
 def _correction_value(field: str, value: Any) -> str:
     if value is None:
         return "待确认"
     if isinstance(value, bool):
         return "是" if value else "否"
-    if isinstance(value, (dict, list)):
-        return _plain(value, maximum=1000)
+    if isinstance(value, dict):
+        return _describe_correction_object(value, field)
+    if isinstance(value, list):
+        return "、".join(_correction_value(field, item) for item in value[:50]) or "无"
     text = _plain(value, fallback="空", maximum=1000)
+    enum = _enum_text(text)
+    if enum:
+        return enum
     if re.fullmatch(r"-?\d+(?:\.\d+)?", text) and re.search(r"amount|principal|disbursed|payment", field, re.IGNORECASE):
         return _money(text)
     if re.fullmatch(r"-?\d+(?:\.\d+)?", text) and re.search(r"apr|rate|年化|利率", field, re.IGNORECASE):
@@ -643,19 +807,22 @@ def _append_report_limits(story: list[Any], report: dict[str, Any], styles: dict
         for correction in corrections[:200]:
             if not isinstance(correction, dict):
                 continue
-            field = _plain(correction.get("field"), maximum=300)
-            before = _correction_value(field, correction.get("before"))
-            after = _correction_value(field, correction.get("after"))
+            raw_field = _plain(correction.get("field"), maximum=300)
+            before = _correction_value(raw_field, correction.get("before"))
+            after = _correction_value(raw_field, correction.get("after"))
             name = correction.get("fee_name") or correction.get("fee_id")
-            match = re.fullmatch(r"fees\[(\d+)\](?:\.(.+))?", field)
+            match = re.fullmatch(r"(?:facts\.)?fees\[(\d+)\](?:\.(.+))?", raw_field)
             if match:
-                labels = {"included_in_cashflows": "是否已含在到账或还款额中", "included_in_disclosed_cost": "是否计入明示年化",
-                          "name": "费用名称", "amount": "费用金额", "contingent": "是否或有", "timing": "发生时间",
-                          "period": "指定期次", "payee": "收取主体", "payee_type": "收取主体类型", "in_disclosure": "是否列在明示表"}
-                label = labels.get(match[2], match[2]) if match[2] else "费用已删除" if correction.get("after") is None else "费用项目"
-                field = f"{_plain(name, maximum=300) if name else f'费用第 {int(match[1]) + 1} 项'} · {label}"
-            elif name:
-                field = f"{_plain(name, maximum=300)} · {field}"
+                label = _FEE_FIELD_LABELS.get(match.group(2) or "", match.group(2) or "")
+                if match.group(2):
+                    field = f"{_plain(name, maximum=300) if name else f'费用第 {int(match.group(1)) + 1} 项'} · {label}"
+                else:
+                    field = _plain(name, maximum=300) if name else f"费用第 {int(match.group(1)) + 1} 项"
+                    field += "（费用已删除）" if correction.get("after") is None else ""
+            else:
+                field = _field_label(raw_field)
+                if name:
+                    field = f"{_plain(name, maximum=300)} · {field}"
             story.append(_paragraph(f"信息更正：{field}：{before} → {after}", styles["small"], maximum=2400))
     limitations = narrative.get("limitations") if isinstance(narrative.get("limitations"), list) else []
     if limitations:
@@ -792,6 +959,10 @@ def create_report_pdf(payload: Any) -> bytes:
 
     _append_key_metrics(story, report, styles, width)
     _append_actions(story, report, styles, title="先做什么", limit=5)
+    # 第 1 页只放结论、核心数字与前几条优先动作；其余内容进附录，避免首页被细则淹没。
+    story.append(PageBreak())
+    story.append(_paragraph("附录：费用明细、规则依据与更正记录", styles["section"], maximum=100))
+    story.append(_paragraph("本页起为支撑第 1 页结论的完整明细：核算过程、费用账目、规则依据、原文摘录与更正记录。", styles["small"]))
     _append_calculation(story, report, styles, width)
     _append_actions(story, report, styles, title="其余核实建议", start=5)
     _append_fees(story, report, styles)

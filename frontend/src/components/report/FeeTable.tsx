@@ -4,9 +4,12 @@ import { decimalAdd, decimalSub, decimalSum, money, moneyPlain, triState } from 
 import { feeEvidence } from '../../lib/fee-review.ts';
 import {
   contractPrincipal,
+  dedupeEvidence,
   evidenceForFields,
+  evidenceSourceLabel,
   feeDisplayTotal,
   feeTotalView,
+  materialLabels,
   periodPaymentView,
   receivedAmount,
 } from '../../lib/report-display.ts';
@@ -60,7 +63,7 @@ type EvidenceRow = {
   evidence: readonly Evidence[];
 };
 
-function EvidenceSection({ rows }: { rows: readonly EvidenceRow[] }) {
+function EvidenceSection({ rows, labels }: { rows: readonly EvidenceRow[]; labels?: ReadonlyMap<string, string> }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const anchorKey = rows.map((row) => row.anchor).join('|');
   useEffect(() => {
@@ -104,9 +107,7 @@ function EvidenceSection({ rows }: { rows: readonly EvidenceRow[] }) {
           <p className="text-sm font-medium">{row.label}</p>
           {row.evidence.length ? row.evidence.map((item) => (
             <blockquote key={item.id} className="mt-2 border-l-2 border-line pl-3 text-sm">
-              <p className="text-xs text-mute">
-                材料 {item.document_id}{item.page === null ? '' : ` · 第 ${item.page} 页`}{item.source_type === 'vision_transcript' ? ' · 图像转录，待核对' : ''}
-              </p>
+              <p className="text-xs text-mute">{evidenceSourceLabel(item, labels)}</p>
               <p className="mt-1 whitespace-pre-wrap break-words">{item.quote}</p>
             </blockquote>
           )) : <p className="mt-1 text-xs text-mute">没有找到可定位的原文，依据待补。</p>}
@@ -171,26 +172,27 @@ export function FeeTable({ report }: { report: AuditReport }) {
     'loan.nominal_apr', 'loan.term_periods', 'disclosure.quoted_apr', 'disclosure.interest',
   ]);
   const feeAnchor = (fee: CaseFacts['fees'][number]) => `fee-evidence-${report.facts.fees.indexOf(fee)}`;
+  const labels = materialLabels(report.evidence);
   const evidenceRows: EvidenceRow[] = [
     {
       anchor: 'disclosure-evidence',
       label: '明示表整体依据（整表级，不能代替逐项依据）',
-      evidence: tableEvidence,
+      evidence: dedupeEvidence(tableEvidence),
     },
     {
       anchor: 'principal-evidence',
       label: '合同本金 / 实际到账的原文依据',
-      evidence: principalEvidence,
+      evidence: dedupeEvidence(principalEvidence),
     },
     {
       anchor: 'interest-evidence',
       label: '利息的原文依据',
-      evidence: interestEvidence,
+      evidence: dedupeEvidence(interestEvidence),
     },
     ...report.facts.fees.map((fee) => ({
       anchor: feeAnchor(fee),
       label: `费用：${fee.name}`,
-      evidence: feeEvidence(fee.id, report.facts, report.evidence),
+      evidence: dedupeEvidence(feeEvidence(fee.id, report.facts, report.evidence)),
     })),
   ];
   const rowsFor = (fees: typeof report.facts.fees) => fees.map((fee) => {
@@ -265,7 +267,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
               </tr>
             </tbody>
           </table>
-          <EvidenceSection rows={evidenceRows} />
+          <EvidenceSection rows={evidenceRows} labels={labels} />
           {paymentView.kind !== 'none' && payment !== null ? (
             <p className="mt-3 text-sm leading-relaxed text-ink-soft">
               {paymentView.kind === 'fixed' ? (
@@ -311,7 +313,7 @@ export function FeeTable({ report }: { report: AuditReport }) {
                     <p className="mt-2">初始预填：{{ in_period_payment: '已含在还款额中', deducted_from_disbursement: '已在到账净额中扣除', separate_charge: '另计入现金流' }[prefill.treatment]}；{prefill.reason}</p>
                     <p className="mt-1 text-xs text-mute">预填规则：{prefill.rule_id}</p>
                     {sources.map((source) => <blockquote key={source.id} className="mt-2 border-l-2 border-line pl-3">
-                      <p className="text-xs text-mute">材料 {source.document_id}{source.page === null ? '' : ` · 第 ${source.page} 页`}{source.source_type === 'vision_transcript' ? ' · 图像转录，待核对' : ''}</p>
+                      <p className="text-xs text-mute">{evidenceSourceLabel(source, labels)}</p>
                       <p className="mt-1 whitespace-pre-wrap break-words">{source.quote}</p>
                     </blockquote>)}
                     {!sources.length ? <p className="mt-2 text-xs text-mute">原文摘录暂不可用，请核对原始材料。</p> : null}

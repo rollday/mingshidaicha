@@ -80,11 +80,11 @@ test('does not retry an incomplete model response', async () => {
   assert.equal(fixture.callCount(), 1);
 });
 
-test('does not retry a network failure', async () => {
+test('retries a transient network failure once before giving up', async () => {
   const fixture = modelWith(() => { throw new Error('network unavailable'); });
 
   await assert.rejects(json(fixture.model), { code: 'MODEL_UNAVAILABLE' });
-  assert.equal(fixture.callCount(), 1);
+  assert.equal(fixture.callCount(), 2);
 });
 
 test('does not retry after cancellation', async () => {

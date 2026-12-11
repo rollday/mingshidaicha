@@ -59,10 +59,10 @@ test('report requires confirmation and cases are scoped to their session workflo
 test('public source search stays versioned and never mutates licensing facts or risk rules',async()=>{
   const workflow=new CaseWorkflow({...config,apiKey:undefined});
   const url='https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=900000011';
-  workflow.search=new LenderSearchService({url:'https://search.example/mcp',timeout:1000},async()=>({content:[{type:'text',text:`[1] Title: 示例银行公告\nURL: ${url}\n[Text]: 示例银行相关公开信息`}]}));
-  workflow.official=new OfficialInfoService(config,async()=>Response.json({rptCode:200,data:{docId:900000011,docClob:'<table><tr><th>当事人名称</th><th>行政处罚内容</th></tr><tr><td>示例银行</td><td>罚款50万元</td></tr></table>'}}));
+  workflow.search=new LenderSearchService({url:'https://search.example/mcp',timeout:1000},async()=>({content:[{type:'text',text:`[1] Title: 长川银行公告\nURL: ${url}\n[Text]: 长川银行相关公开信息`}]}));
+  workflow.official=new OfficialInfoService(config,async()=>Response.json({rptCode:200,data:{docId:900000011,docClob:'<table><tr><th>当事人名称</th><th>行政处罚内容</th></tr><tr><td>长川银行</td><td>罚款50万元</td></tr></table>'}}));
   let id='';const emit=(type:string,data:any)=>{if(type==='case.review')id=data.case_id;};
-  const original=facts();original.lender.name='示例银行';
+  const original=facts();original.lender.name='长川银行';
   const signal=new AbortController().signal;
   await workflow.execute({type:'case.start',request_id:'a',documents:[],manual_facts:original},signal,emit,()=>undefined);
   await workflow.execute({type:'case.confirm',request_id:'b',case_id:id,expected_revision:0,facts:original},signal,emit,()=>undefined);
@@ -70,7 +70,7 @@ test('public source search stays versioned and never mutates licensing facts or 
   await assert.rejects(workflow.execute({type:'lender.detail',request_id:'no-search',case_id:id,expected_revision:1,url},signal,emit,()=>undefined),{code:'SEARCH_REQUIRED'});
   await workflow.execute({type:'lender.search',request_id:'c',case_id:id,expected_revision:1},signal,emit,()=>undefined);
   assert.equal(record.facts.lender.licensed,null);assert.deepEqual(record.report!.rules,before);assert.equal(record.revision,1);
-  assert.equal(record.report!.public_source_search?.name,'示例银行');
+  assert.equal(record.report!.public_source_search?.name,'长川银行');
   assert.equal(record.lender_search?.license_determination,'not_performed');
   await assert.rejects(workflow.execute({type:'lender.detail',request_id:'foreign-source',case_id:id,expected_revision:1,url:url+'2'},signal,emit,()=>undefined),{code:'SOURCE_NOT_FOUND'});
   await assert.rejects(workflow.execute({type:'lender.detail',request_id:'stale-detail',case_id:id,expected_revision:0,url},signal,emit,()=>undefined),{code:'REVISION_CONFLICT'});

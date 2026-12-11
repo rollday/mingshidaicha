@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   contractPrincipal,
+  dedupeEvidence,
   describeCorrectionObject,
+  documentLabel,
   evidenceForFields,
+  evidenceSourceLabel,
   feeDisplayTotal,
   feeTotalView,
   includedFeePhrase,
   isUndisclosedIncludedFee,
   isUndisclosedSeparateFee,
+  materialLabels,
   periodPaymentView,
   receivedAmount,
   undisclosedIncludedFees,
@@ -136,4 +140,36 @@ test('未披露且已计入的费用按实际计入位置描述', () => {
   assert.equal(includedFeePhrase(fee({ timing: 'upfront', included_in_cashflows: true })), '已经从实际到账里扣掉');
   assert.equal(includedFeePhrase(fee({ timing: 'per_period', included_in_cashflows: true })), '已经并入还款额');
   assert.equal(includedFeePhrase(fee({ timing: 'at_maturity', included_in_cashflows: true })), '已经并入还款额');
+});
+
+test('逐项依据按材料页与原文去重，且不暴露裸 document_id', () => {
+  const quote = '每期还款总额913.69元，含担保费120元。';
+  const rows = Array.from({ length: 5 }, (_, index) => ({
+    id: `e${index}`, field: `fees[${index % 2}].included_in_cashflows`, document_id: '53a869b9-544d-4c1e-9df2-0f2b1a7c1111',
+    page: 2, quote,
+  }));
+  const deduped = dedupeEvidence(rows);
+  assert.equal(deduped.length, 1);
+  const labels = materialLabels([...rows, { id: 't', field: 'loan.principal', document_id: 'text', page: 1, quote: '借款本金10000元' }]);
+  assert.equal(documentLabel('53a869b9-544d-4c1e-9df2-0f2b1a7c1111', labels), '材料 1');
+  assert.equal(documentLabel('text', labels), '粘贴材料');
+  assert.equal(documentLabel('unknown-id', labels), '上传材料');
+  assert(![...labels.values()].some((value) => value.includes('53a869b9')));
+});
+
+test('证据出处行不再自己加“材料”前缀，材料名不会重复', () => {
+  const labels = materialLabels([{ id: 'u', field: 'loan.principal', document_id: 'doc-1', page: 1, quote: '本金1万元' }]);
+  assert.equal(
+    evidenceSourceLabel({ id: 'u', field: 'loan.principal', document_id: 'doc-1', page: 2, quote: '本金1万元' }, labels),
+    '材料 1 · 第 2 页',
+  );
+  assert.equal(
+    evidenceSourceLabel({ id: 't', field: 'loan.principal', document_id: 'text', page: 1, quote: '粘贴的合同' }, labels),
+    '粘贴材料 · 第 1 页',
+  );
+  assert.equal(
+    evidenceSourceLabel({ id: 'v', field: 'loan.principal', document_id: 'doc-1', page: null, quote: '截图', source_type: 'vision_transcript' }, labels),
+    '材料 1 · 图像转录，待核对',
+  );
+  for (const label of ['材料 1 · 第 2 页', '粘贴材料 · 第 1 页']) assert(!label.startsWith('材料 材料'), label);
 });

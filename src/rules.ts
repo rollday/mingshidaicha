@@ -253,7 +253,7 @@ export function evaluateRules(
     : facts.disclosure.contingent_disclosed === true
       ? '事实标记或有成本披露完整；本规则未发现明确缺失。'
       : '或有成本披露情况未知；或有费用不作为正常履约费用触发红色费用提示。',
-  '逐项核对逾期、挪用等违约情况下的或有成本、标准及收取主体。', feeFields.concat(disclosureFields));
+  '逐项核对正常还款之外、满足合同约定条件时才产生的或有成本、收取标准及收取主体。', feeFields.concat(disclosureFields));
 
   return output;
 }

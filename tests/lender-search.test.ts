@@ -3,7 +3,7 @@ import test from 'node:test';
 import { AppError } from '../src/errors.ts';
 import { LenderSearchService, parseLenderSearchSources, type SearchToolInput } from '../src/lender-search.ts';
 
-const name = '示例小额贷款有限公司';
+const name = '长川小额贷款有限公司';
 const settings = { url: 'https://search.example/mcp', timeout: 2_000 };
 
 function formattedResponse(title = `${name} 许可信息`) {

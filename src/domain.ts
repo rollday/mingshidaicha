@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { decimal } from './numeric.ts';
-import type { FeePrefill } from '../shared/fee-prefill.ts';
+import type { FeePrefill, FeeSuggestion } from '../shared/fee-prefill.ts';
 
 const short = z.string().max(300);
 const nullableMoney = decimal.nullable().default(null);
@@ -53,7 +53,7 @@ export const caseExtractionSchema = z.object({
 }).strict();
 // Prefill provenance is created by deterministic code after source validation,
 // never accepted as model-authored evidence.
-export type CaseExtraction = z.infer<typeof caseExtractionSchema> & { fee_prefills?: FeePrefill[] };
+export type CaseExtraction = z.infer<typeof caseExtractionSchema> & { fee_prefills?: FeePrefill[]; fee_suggestions?: FeeSuggestion[] };
 export type SourceMaterial = { id: string; role: 'disclosure' | 'contract' | 'schedule' | 'other'; pages: { page: number; text: string }[]; vision?: boolean };
 export type RuleResult = ReturnType<typeof import('../shared/rule-policy.ts').gradeRule> & {
   rule_id: string; title: string; status: 'triggered' | 'not_triggered' | 'insufficient_data' | 'not_applicable';

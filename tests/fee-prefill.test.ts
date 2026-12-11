@@ -295,3 +295,50 @@ test('contingent-cost disclosure notes about other charges do not veto a verifie
   assert.equal(result[0]?.value, true);
   assert(!result[0]?.evidence_ids.includes('b'));
 });
+
+test('the S2 clause "每期在上述X元还本息之外另向平台支付" prefills a separate charge', () => {
+  const facts = caseFactsSchema.parse({
+    loan: { principal: '10000', disbursed: '10000', term_periods: 12, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '888.49', nominal_apr: '0.12' },
+    fees: [{ id: 's2', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+  });
+  const result = inferFeePrefills(facts, [evidence('fees[0].included_in_cashflows',
+    '借款合同第七条：每期在上述888.49元还本息之外，另向某平台支付服务费50元。')], []);
+  assert.equal(result.length, 1);
+  assert.equal(result[0]?.value, false);
+  assert.equal(result[0]?.treatment, 'separate_charge');
+});
+
+test('real contract wordings — 人民币 net receipt, 借款金额, 应偿还本息合计 and 收费标准的每期人民币 — bind exactly', () => {
+  const net = caseFactsSchema.parse({
+    loan: { principal: '20000', disbursed: '18871', term_periods: 24, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '913.69', nominal_apr: '0.09' },
+    fees: [{ id: 'up', name: '服务费', amount: '1129', timing: 'upfront', contingent: false }],
+  });
+  assert.equal(inferFeePrefills(net, [evidence('fees[0].amount',
+    '放款时扣除服务费1,129.00元后，实际到账人民币 18,871.00 元。')], [])[0]?.value, true);
+
+  const aliased = caseFactsSchema.parse({
+    loan: { principal: '10000', disbursed: '10000', term_periods: 12, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '888.49', nominal_apr: '0.12' },
+    fees: [{ id: 'p', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+  });
+  const annuity = [
+    evidence('loan.principal', '借款金额10000元'),
+    evidence('loan.period_payment', '每期应偿还本息合计人民币 888.49 元'),
+    evidence('loan.term_periods', '共12期'),
+    evidence('loan.periods_per_year', '按月还款'),
+    evidence('loan.repay_method', '采用等额本息'),
+    evidence('loan.nominal_apr', '月利率1%'),
+  ];
+  const derived = inferFeePrefills(aliased, [...annuity, evidence('fees[0].amount', '每期收取服务费50元。')], []);
+  assert.equal(derived[0]?.value, false);
+
+  const inclusive = caseFactsSchema.parse({
+    loan: { principal: '24000', disbursed: '24000', term_periods: 24, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '1120', nominal_apr: '0' },
+    fees: [{ id: 'g', name: '担保费', amount: '120', timing: 'per_period', contingent: false }],
+  });
+  assert.equal(inferFeePrefills(inclusive, [evidence('fees[0].included_in_cashflows',
+    '担保费收费标准的每期人民币 120.00 元已计入每期还款总额 1,120.00 元内。')], [])[0]?.value, true);
+});

@@ -88,6 +88,7 @@ export class CaseWorkflow {
     return { case_id: record.id, revision: record.revision, status: record.status, facts: record.facts,
       ...provenance,
       evidence: record.extraction.evidence, questions: record.extraction.questions, conflicts: record.extraction.conflicts,
+      fee_suggestions: record.extraction.fee_suggestions,
       materials: record.materials, history: record.history, corrections: caseDifferences(record.original, record.facts), report: record.report, lender_search: record.lender_search,activities:record.activities,checked:record.checked };
   }
   async execute(command: Command, signal: AbortSignal, emit: Emit, document: (id: string) => Document | undefined) {

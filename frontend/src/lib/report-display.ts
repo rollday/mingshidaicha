@@ -118,6 +118,41 @@ export function periodPaymentView(facts: CaseFacts): PeriodPaymentView {
   return { kind: 'none', amount: null, label: periodLabel, note: '材料未提供可展示的每期还款金额。' };
 }
 
+/** 同一段原文在多个字段下重复出现时只保留一条，避免逐项依据刷屏。 */
+export function dedupeEvidence(items: readonly Evidence[]): Evidence[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = `${item.document_id}|${item.page ?? ''}|${item.quote.trim()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** 材料编号按原文首次出现的顺序生成，界面上不暴露 document_id 或 UUID。 */
+export function materialLabels(evidence: readonly Evidence[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  let uploaded = 0;
+  for (const item of evidence) {
+    if (labels.has(item.document_id)) continue;
+    labels.set(item.document_id, item.document_id === 'text' ? '粘贴材料' : `材料 ${++uploaded}`);
+  }
+  return labels;
+}
+
+export function documentLabel(documentId: string, labels?: ReadonlyMap<string, string>): string {
+  if (documentId === 'text') return '粘贴材料';
+  return labels?.get(documentId) ?? '上传材料';
+}
+
+/** 证据出处的一整行文字：材料名自带“材料 N / 粘贴材料”，调用方不要再加前缀。 */
+export function evidenceSourceLabel(item: Evidence, labels?: ReadonlyMap<string, string>): string {
+  const parts = [documentLabel(item.document_id, labels)];
+  if (item.page !== null) parts.push(`第 ${item.page} 页`);
+  if (item.source_type === 'vision_transcript') parts.push('图像转录，待核对');
+  return parts.join(' · ');
+}
+
 /** 按字段名匹配原文依据，兼容 evidence.field 带 facts. 前缀。 */
 export function evidenceForFields(evidence: readonly Evidence[], fields: readonly string[]): Evidence[] {
   const normalized = fields.map((field) => field.replace(/^facts\./, ''));

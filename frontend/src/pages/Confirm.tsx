@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { inferFeePrefills, type FeePrefill } from '../../../shared/fee-prefill.ts';
+import { inferFeePrefills, type FeePrefill, type FeeSuggestion } from '../../../shared/fee-prefill.ts';
 import { invalidateFeePrefills, manualFeeEdits } from '../lib/fee-review.ts';
 import { caseFactsSchema } from '../../../src/domain.ts';
 import { Button, Card } from '../components/base/index.tsx';
@@ -60,6 +60,7 @@ export default function Confirm({ current, parsed, busy, stage, onConfirm, onRes
   const [basisNotice, setBasisNotice] = useState('');
   const [focused, setFocused] = useState<Evidence | null>(null), [error, setError] = useState('');
   const suggestions = inferFeePrefills(facts, current.evidence, current.conflicts, sourceFacts);
+  const hints = current.fee_suggestions ?? [];
   const manual = current.materials.length === 0;
   const gaps = feeGaps(facts);
   const changeFacts = (next: CaseFacts) => {
@@ -98,10 +99,10 @@ export default function Confirm({ current, parsed, busy, stage, onConfirm, onRes
     {current.conflicts.length > 0 && <Card inset tone="amber" className="mt-4"><h2 className="text-sm font-medium">材料中的冲突</h2>{current.conflicts.map((conflict, index) => <p key={index} className="mt-2 text-sm">{conflict.description}</p>)}</Card>}
     <fieldset disabled={busy} className="mt-6 min-w-0">
       {manual ? <><p className="mb-4 text-sm text-mute">手工录入，没有材料原文可对照；按合同或明示表填下面几项即可。</p>
-        <KeyFactsCard facts={facts} sourceFacts={sourceFacts} current={current} onChange={changeFacts} onEvidence={showEvidence} suggestions={suggestions} /></>
+        <KeyFactsCard facts={facts} sourceFacts={sourceFacts} current={current} onChange={changeFacts} onEvidence={showEvidence} suggestions={suggestions} hints={hints} /></>
         : <div className="grid items-start gap-6 sm:grid-cols-2">
           <SourceCard current={current} parsed={parsed} focused={focused} loadPage={loadPage} />
-          <KeyFactsCard facts={facts} sourceFacts={sourceFacts} current={current} onChange={changeFacts} onEvidence={showEvidence} suggestions={suggestions} />
+          <KeyFactsCard facts={facts} sourceFacts={sourceFacts} current={current} onChange={changeFacts} onEvidence={showEvidence} suggestions={suggestions} hints={hints} />
         </div>}
       <AskCard current={current} facts={facts} onChange={changeFacts} onEvidence={showEvidence} />
       <FactsFold facts={facts} current={current} onChange={changeFacts} />

@@ -83,6 +83,12 @@ const MAX_TITLE_CHARS = 240;
 const MAX_SNIPPET_CHARS = 1_800;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 60_000;
+/** 示例/占位机构去公开索引里检索只会拿到无关页面，直接说明未检索。 */
+const SIMULATED_NAME = /示例|模拟|样例|虚构|占位|测试机构|demo|sample|example|placeholder|test\s*(?:lender|org|bank)/i;
+
+export function isSimulatedLender(name: string): boolean {
+  return SIMULATED_NAME.test(name);
+}
 
 function abortError(): AppError {
   return new AppError('TASK_CANCELLED', '任务已取消。', 499);
@@ -220,13 +226,29 @@ export class LenderSearchService {
   }
 
   async search(name: string, signal: AbortSignal, onProgress?: (category: string) => void,onCategory?:(category:LenderSearchCategory)=>void): Promise<LenderSearchResult> {
-    if (!this.settings.url) throw new AppError('SEARCH_NOT_CONFIGURED', '尚未配置公开搜索服务。', 503);
+    if (!this.settings.url && !this.injectedCaller) throw new AppError('SEARCH_NOT_CONFIGURED', '尚未配置公开搜索服务。', 503);
     if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100 || /[\u0000-\u001f\u007f]/.test(name)) {
       throw new AppError('SEARCH_INVALID_NAME', '机构名称长度应为 2 到 100 个字符。', 400);
     }
     if (signal.aborted) throw abortError();
 
     const institutionName = name.trim();
+    if (isSimulatedLender(institutionName)) {
+      // 不发起检索，也不伪造“未检索到”之外的结论。
+      const categories: LenderSearchCategory[] = CATEGORY_QUERIES.map((category) => ({
+        kind: category.kind, status: 'no_indexed_results', sources: [], error_code: 'SEARCH_SIMULATED_LENDER',
+      }));
+      categories.forEach((category) => onCategory?.(category));
+      return {
+        name: institutionName,
+        queried_at: new Date().toISOString(),
+        provider: 'mcp_websearch',
+        scope: 'public_index_search',
+        license_determination: 'not_performed',
+        categories,
+        limitations: ['机构名称含示例、模拟或占位字样，本次未发起公开检索。', ...LIMITATIONS],
+      };
+    }
     const timeout = boundedTimeout(this.settings.timeout);
     const categories: LenderSearchCategory[] = [];
     let client: Client | undefined;
@@ -237,6 +259,7 @@ export class LenderSearchService {
       if (!caller) {
         let endpoint: URL;
         try {
+          if (!this.settings.url) throw new Error('missing url');
           endpoint = new URL(this.settings.url);
           if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') throw new Error('invalid protocol');
         } catch {
