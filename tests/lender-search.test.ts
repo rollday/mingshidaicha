@@ -93,6 +93,27 @@ test('category errors stay generic and do not discard successful categories', as
   assert.equal(JSON.stringify(result).includes('search.example'), false);
 });
 
+test('penalty results that do not name the institution are dropped', async () => {
+  const service = new LenderSearchService(settings, async (input) => {
+    if (input.includeDomains.includes('gsxt.gov.cn')) return { content: [] };
+    if (input.query.includes('处罚')) {
+      return { content: [{ type: 'text', text: [
+        '[1] Title: 某商业银行因贷款管理不审慎被处罚',
+        'URL: https://www.nfra.gov.cn/penalty-a',
+        '[Text]: 该行被处以罚款 30 万元',
+        '[2] Title: 长川小额贷款有限公司 行政处罚决定',
+        'URL: https://www.nfra.gov.cn/penalty-b',
+        '[Text]: 长川小额贷款有限公司 行政处罚决定书',
+      ].join('\n') }] };
+    }
+    return formattedResponse();
+  });
+  const result = await service.search(name, new AbortController().signal);
+  const penalty = result.categories.find((category) => category.kind === 'penalty');
+  assert.equal(penalty?.sources.length, 1);
+  assert.equal(penalty?.sources[0]?.url, 'https://www.nfra.gov.cn/penalty-b');
+});
+
 test('cancellation is surfaced as TASK_CANCELLED', async () => {
   const controller = new AbortController();
   const service = new LenderSearchService(settings, async (_input, signal) => new Promise((_resolve, reject) => {

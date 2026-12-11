@@ -53,6 +53,11 @@ export function feeBlockers(facts: CaseFacts): string[] {
   return blockers;
 }
 
+/** 补填金额即视为“金额已写明”：同步撤掉“另行签署协议、未载明金额”的标记，避免规则继续按未载明处理。 */
+export function commitFeeAmount(fee: Fee, amount: string | null): Fee {
+  return { ...fee, amount, pricing_status: amount === null ? fee.pricing_status : 'stated' };
+}
+
 /** Remaining unknowns are submitted as-is; the report states them. */
 export function feeGaps(facts: CaseFacts): string[] {
   const gaps: string[] = [];
@@ -62,11 +67,14 @@ export function feeGaps(facts: CaseFacts): string[] {
     if ((!name || name === '待确认费用') && fee.amount === null && fee.timing === 'unknown') return;
     if (fee.contingent === null) { gaps.push(`${label}还没选“是否只在违约等情况下产生”。`); return; }
     if (fee.contingent) return;
-    // 已确认“另行签署协议、本次未载明金额”的费用不逼用户补金额，报告按成本下界提示。
-    if (fee.amount === null && fee.pricing_status !== 'external_unspecified') gaps.push(`${label}还差金额。`);
-    if (!['upfront', 'per_period', 'at_maturity', 'specific_period'].includes(fee.timing)) gaps.push(`${label}还差收费时间。`);
-    if (fee.included_in_cashflows === null) gaps.push(`${label}还没选“算在里面还是另收”。`);
-    if (fee.timing === 'specific_period' && fee.period === null) gaps.push(`${label}还差收取期数。`);
+    // 已确认“另行签署协议、本次未载明金额”的费用不逼用户补金额；收费时间和计入方式同样只能等那份协议，不列为待补项。
+    const externalUnspecified = fee.pricing_status === 'external_unspecified' && fee.amount === null;
+    if (!externalUnspecified) {
+      if (fee.amount === null) gaps.push(`${label}还差金额。`);
+      if (!['upfront', 'per_period', 'at_maturity', 'specific_period'].includes(fee.timing)) gaps.push(`${label}还差收费时间。`);
+      if (fee.included_in_cashflows === null) gaps.push(`${label}还没选“算在里面还是另收”。`);
+      if (fee.timing === 'specific_period' && fee.period === null) gaps.push(`${label}还差收取期数。`);
+    }
   });
   if (facts.loan.repay_method === 'schedule' && facts.repayments.length === 0) gaps.push('还款方式选了“按明确还款计划”，但没有填还款计划明细。');
   return gaps;

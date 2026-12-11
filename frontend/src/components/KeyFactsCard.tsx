@@ -4,7 +4,7 @@ import type { FeePrefill, FeeSuggestion } from '../../../shared/fee-prefill.ts';
 import { Button, Card, Field, fieldInputClass } from './base/index.tsx';
 import { money, percent } from '../lib/format.ts';
 import { parseMoneyText } from '../lib/money-input.ts';
-import { feeVerdict } from '../lib/fee-decision.ts';
+import { commitFeeAmount, feeVerdict } from '../lib/fee-decision.ts';
 import { feeEvidence } from '../lib/fee-review.ts';
 import { TextInput, TriSelect } from './FieldCard.tsx';
 import { RateField } from './FactsFold.tsx';
@@ -33,6 +33,8 @@ function FeeItem({ fee, index, facts, sourceFacts, evidence, materials, suggesti
   materials: CaseSnapshot['materials']; suggestion?: FeePrefill; hint?: FeeSuggestion; onChange: (facts: CaseFacts) => void; onEvidence: (item: Evidence) => void;
 }) {
   const [judging, setJudging] = useState(fee.included_in_cashflows === null);
+  // 金额只在另签协议里，计入方式无从判断：先不给用户出题，补填金额或取消标记后再问。
+  const externalUnspecified = fee.pricing_status === 'external_unspecified' && fee.amount === null;
   const verdict = feeVerdict(fee, facts, suggestion);
   const patch = (key: keyof CaseFacts['fees'][number], value: unknown) => onChange({ ...facts, fees: facts.fees.map((item, i) => i === index ? { ...item, [key]: value } : item) });
   const related = feeEvidence(fee.id, sourceFacts, evidence);
@@ -45,21 +47,23 @@ function FeeItem({ fee, index, facts, sourceFacts, evidence, materials, suggesti
       <Button variant="chip" onClick={() => onChange({ ...facts, fees: facts.fees.filter((_, i) => i !== index) })}>删除</Button>
     </div>
     {fee.contingent !== true && <div className="flex max-w-64 flex-col gap-2">
-      <MoneyInput label={`${fee.name || '这项费用'}的金额`} value={fee.amount} onCommit={value => patch('amount', value)} />
+      <MoneyInput label={`${fee.name || '这项费用'}的金额`} value={fee.amount} onCommit={value => onChange({
+        ...facts, fees: facts.fees.map((item, i) => i === index ? commitFeeAmount(item, value) : item),
+      })} />
       {fee.amount === null ? <Button variant="chip" pressed={fee.pricing_status === 'external_unspecified'}
         onClick={() => patch('pricing_status', fee.pricing_status === 'external_unspecified' ? undefined : 'external_unspecified')}>
         {fee.pricing_status === 'external_unspecified' ? '已标记：材料未写金额' : '当前材料未写金额'}
       </Button> : null}
     </div>}
     <p className="text-sm text-ink-soft"><b className="text-ink">{verdict.sentence}</b>{verdict.detail}</p>
-    {judging && <div role="radiogroup" aria-label="这笔费用算在里面还是另收" className="flex flex-wrap gap-2">
+    {judging && !externalUnspecified && <div role="radiogroup" aria-label="这笔费用算在里面还是另收" className="flex flex-wrap gap-2">
       {([['算在里面', true], ['另收', false], ['不清楚', null]] as const).map(([label, value]) => <Button key={label} variant="chip" pressed={fee.included_in_cashflows === value} onClick={() => choose(value)}>{label}{hint && hint.suggested_value === value ? <span className="ml-1 text-xs font-normal text-mute">推荐</span> : null}</Button>)}
     </div>}
-    {judging && hint && <p role="note" className="text-xs text-mute">推荐：{hint.reason}</p>}
+    {judging && !externalUnspecified && hint && <p role="note" className="text-xs text-mute">推荐：{hint.reason}</p>}
     {fee.included_in_cashflows === true && <p role="note" className="text-xs text-amber">选了「算在里面」，这笔钱就要和{facts.loan.period_payment != null ? `每期还款额 ${money(facts.loan.period_payment)}` : '每期还款额'}、{facts.loan.nominal_apr != null ? `合同利率 ${percent(facts.loan.nominal_apr)}` : '合同利率'} 同时对得上；对不上会算不出年化。如果合同写的是另收，请改回「另收」，或先核对还款额和利率。</p>}
     <div className="flex flex-wrap items-center gap-2">
       {quote ? <Button variant="chip" onClick={() => onEvidence(quote)}>看{quoteRole}原文</Button> : <span className="text-xs text-mute">没有可定位的原文</span>}
-      <Button variant="chip" onClick={() => setJudging(value => !value)}>{judging ? '收起' : '改判断'}</Button>
+      {externalUnspecified ? null : <Button variant="chip" onClick={() => setJudging(value => !value)}>{judging ? '收起' : '改判断'}</Button>}
     </div>
     <details className="border-t border-amber-line/30 pt-3">
       <summary className="cursor-pointer text-sm text-ink-soft">收费时间、主体与其他设置</summary>

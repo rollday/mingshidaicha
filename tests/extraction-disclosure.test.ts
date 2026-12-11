@@ -109,6 +109,43 @@ test('table-split aggregate APR lines are grounded with their exact two-line quo
   assert(text.includes(quote!.quote));
 });
 
+test('a bare loan interest rate is not kept as total APR when other fees exist', async () => {
+  const model = new CaseModel({ ...config, apiKey: undefined });
+  model.json = async () => ({
+    facts: caseFactsSchema.parse({
+      disclosure: { quoted_apr: '0.12', quoted_method: 'nominal' },
+      fees: [{ id: 'f1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+    }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote: '贷款年利率 12%' }],
+    questions: [], conflicts: [],
+  });
+  const result = await model.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: '借款合同\n贷款年利率 12%\n每期还款 888.49 元' }] }], undefined, new AbortController().signal, () => {});
+  // 有正常费用时，纯利息年利率不能顶替综合融资成本年化。
+  assert.equal(result.facts.disclosure.quoted_apr, null);
+  assert.equal(result.facts.disclosure.quoted_method, 'unknown');
+});
+
+test('a kept fallback quote still needs its method word in the source', async () => {
+  const build = (quote: string) => async () => ({
+    facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'nominal' } }),
+    evidence: [{ id: 'r', field: 'disclosure.quoted_apr', document_id: 'd', page: 1, quote }],
+    questions: [], conflicts: [],
+  });
+  // 原文写明了单利，兜底保留时口径要跟着这句话走，而不是沿用模型猜的 nominal。
+  const stated = new CaseModel({ ...config, apiKey: undefined });
+  stated.json = build('本合同项下资金的年化成本为 12%（单利）');
+  const kept = await stated.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: '本合同项下资金的年化成本为 12%（单利）' }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(kept.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(kept.facts.disclosure.quoted_method, 'simple');
+
+  // 原文没写口径词：落回 unknown，不能把模型的猜测当成已确认口径。
+  const guessed = new CaseModel({ ...config, apiKey: undefined });
+  guessed.json = build('本合同项下资金的年化成本为 12%');
+  const unknown = await guessed.extract([{ id: 'd', role: 'contract', pages: [{ page: 1, text: '本合同项下资金的年化成本为 12%' }] }], undefined, new AbortController().signal, () => {});
+  assert.equal(unknown.facts.disclosure.quoted_apr, '0.12');
+  assert.equal(unknown.facts.disclosure.quoted_method, 'unknown');
+});
+
 test('parenthesised method qualifiers after a comma are recognised without inventing labels', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
   model.json = async () => ({ facts: caseFactsSchema.parse({}), evidence: [], questions: [], conflicts: [] });

@@ -33,7 +33,7 @@ export function SampleList({ samples, onPick, disabled }: { samples: Sample[]; o
   return <div className="grid gap-3">{samples.map(sample => <Button key={sample.id} variant="sample" disabled={disabled} onClick={() => onPick(sample)} className="relative pr-9"><span className="text-xs text-mute">{sample.id} · 模拟材料</span><span className="text-base font-medium">{sample.name}</span><span className="text-2xs text-mute">{sample.description}</span><svg className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-mute" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h9m0 0-3-3m3 3-3 3" stroke="currentColor" strokeWidth="1.3" /></svg></Button>)}</div>;
 }
 
-export function FeeSliderCard({ disabled }: { disabled: boolean }) {
+export function FeeSliderCard({ disabled = false }: { disabled?: boolean }) {
   const [fee, setFee] = useState('50');
   const estimate = estimateDemoFee(Number(fee));
   // 纯前端即时试算：拖动滑块就地重算，不再发起一次完整核查任务。
@@ -114,7 +114,8 @@ export default function Upload({ state, mode, onStart, onManual, onCancel }: { s
     </div>
     <aside className="flex min-w-0 flex-col gap-4">
       {samples.length > 0 && <Card className="flex flex-col gap-3"><h2 className="text-base font-medium text-mute">{mode === 'student' ? '学生场景样本' : '没有材料？先用模拟样本。'}</h2><SampleList samples={samples} disabled={!ready} onPick={sample => { setText(sample.text); setPurpose(sample.context.purpose); setFiles([]); onStart([], sample.text, sample.context.purpose); }} /></Card>}
-      <FeeSliderCard disabled={!ready} />
+      {/* 滑块只在本页做纯前端估算，不必等后端连接就绪，否则首屏会觉得卡住。 */}
+      <FeeSliderCard />
     </aside>
   </div><Faq /><p className="mt-5 text-2xs text-mute">结果供材料核对使用，不参与借贷决策。</p></section>;
 }

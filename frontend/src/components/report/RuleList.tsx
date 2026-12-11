@@ -6,6 +6,9 @@ import { undisclosedSeparateFees } from '../../lib/report-display.ts';
 import { AccordionCard, Button, Card, Tag, type Tone } from '../base/index.tsx';
 import { resolveRuleHash, ruleAnchorId } from './rule-navigation.ts';
 
+/** 缺件合并卡的锚点：缺明示表的规则没有独立卡片，跳转落到这张卡上。 */
+const MISSING_DOC_ANCHOR = 'missing-disclosure-rules';
+
 type CopyState = 'copied' | 'manual' | undefined;
 
 function scrollRuleIntoView(target: HTMLElement) {
@@ -51,7 +54,8 @@ export function RuleList({ report, onReset }: { report: AuditReport; onReset: ()
       return;
     }
     const targetRule = report.rules.find((rule) => rule.rule_id === ruleId);
-    if (targetRule?.status === 'not_triggered' || targetRule?.status === 'not_applicable') setOtherRulesOpen(true);
+    // 折叠区里既有“未命中/不适用”，也有“本次材料未覆盖”的规则；两类都要先展开。
+    if (targetRule && ruleListGroups(report.rules).folded.some((rule) => rule.rule_id === targetRule.rule_id)) setOtherRulesOpen(true);
     setPendingRuleId(ruleId);
   }, [report.rules]);
 
@@ -71,7 +75,8 @@ export function RuleList({ report, onReset }: { report: AuditReport; onReset: ()
 
   useLayoutEffect(() => {
     if (!pendingRuleId) return;
-    const target = document.getElementById(ruleAnchorId(pendingRuleId));
+    const target = document.getElementById(ruleAnchorId(pendingRuleId))
+      ?? (missingDocRules.some((rule) => rule.rule_id === pendingRuleId) ? document.getElementById(MISSING_DOC_ANCHOR) : null);
     if (!target) {
       setPendingRuleId(null);
       return;
@@ -84,7 +89,7 @@ export function RuleList({ report, onReset }: { report: AuditReport; onReset: ()
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [otherRulesOpen, pendingRuleId]);
+  }, [missingDocRules, otherRulesOpen, pendingRuleId]);
 
   return (
     <section id="report-rules" className="scroll-mt-20 flex flex-col gap-4">
@@ -98,16 +103,18 @@ export function RuleList({ report, onReset }: { report: AuditReport; onReset: ()
           <Card><p className="text-sm text-mute">所有规则均已检查，材料中暂未发现需要提示的问题。</p></Card>
         ) : null}
         {missingDocRules.length ? (
+          <div id={MISSING_DOC_ANCHOR} className="scroll-mt-20">
           <Card className="flex flex-col gap-3">
             <div>
               <h3 className="text-base font-medium">缺少《综合融资成本明示表》，{missingDocRules.length} 项披露核查暂无法完成</h3>
-              <p className="mt-1 text-sm text-mute">涉及 {missingDocRules.map((rule) => rule.rule_id).join('、')}；补传明示表后会重新核对，暂时不计入待核实数量。</p>
+              <p className="mt-1 text-sm text-mute">涉及{[...new Set(missingDocRules.map((rule) => rule.title))].join('、')}；补传明示表后会重新核对，暂时不计入待核实数量。</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Button onClick={onReset}>返回补传材料</Button>
               <span className="text-xs text-mute">补传会开始一次新的核查，当前这份结果不再更新。</span>
             </div>
           </Card>
+          </div>
         ) : null}
         {looseActions.length ? <LooseActions actions={looseActions} /> : null}
         {foldedRules.length ? (

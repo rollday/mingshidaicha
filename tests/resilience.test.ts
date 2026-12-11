@@ -26,8 +26,7 @@ test('一次性 429 与网络错误会退避重试，且只重试一次', async 
     assert.equal(retries.length, 1, code);
   }
 });
-
-test('连续失败只发两次请求，非可重试错误立即抛出', async () => {
+test('连续失败最多发三次请求，非可重试错误立即抛出', async () => {
   const model = stub();
   let calls = 0;
   (model as unknown as { jsonOnce: () => Promise<unknown> }).jsonOnce = async () => {
@@ -35,7 +34,7 @@ test('连续失败只发两次请求，非可重试错误立即抛出', async ()
     throw new AppError('MODEL_UNAVAILABLE', '暂时不可用', 502);
   };
   await assert.rejects(() => model.json('s', 'u', signal(), () => {}), (error: unknown) => error instanceof AppError && error.code === 'MODEL_UNAVAILABLE');
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
 
   const invalid = stub();
   let invalidCalls = 0;

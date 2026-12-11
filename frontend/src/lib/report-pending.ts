@@ -20,11 +20,13 @@ export function pendingSteps(
   const rules = checked?.rules?.length ? checked.rules : null;
   const summary = rules ? summarizeRules(rules) : null;
   const groups = rules ? ruleListGroups(rules) : null;
+  // 核算失败但规则已经跑完时，第 1 步也算过去，否则会出现“第 1 步没完成、第 2 步已完成”。
+  const calcSettled = Boolean(calculation) || Boolean(rules) || stage === 'check_rules' || stage === 'write_report';
   return [
     {
       key: 'calculation',
       title: '现金流与年化核算',
-      done: Boolean(calculation),
+      done: calcSettled,
       detail: calculation
         ? status === 'complete' && computed != null
           // 只有口径已确认（complete）才敢说“实际年化”。
@@ -34,7 +36,9 @@ export function pendingSteps(
             : '现金流已生成，年化口径待确认'
         : stage === 'calculate'
           ? '正在按确认的本金、还款额和费用生成现金流'
-          : '等待开始核算',
+          : calcSettled
+            ? '当前材料暂不足以完成成本核算，将先输出可核查的规则结果'
+            : '等待开始核算',
     },
     {
       key: 'rules',

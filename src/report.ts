@@ -94,6 +94,12 @@ function fallbackSummary(input: ReportInput): string {
   }
   if (confirmed.length && substantive.length) parts.push(`另有 ${substantive.length} 项因信息不足待核实。`);
   if (missingDoc.length) parts.push(`此外 ${missingDoc.length} 项因缺少《综合融资成本明示表》暂无法核查，补传后可继续。`);
+  // 概要不能一边说“差不多一致”，一边把未载明费用只放在下方警示框里。
+  const excluded = input.calculation?.excluded_unspecified_fees ?? [];
+  if (excluded.length) {
+    const names = excluded.slice(0, 3).map(fee => fee.name).filter(Boolean).join('、');
+    parts.push(`当前重算年化未包含合同提及但未载明金额的费用${names ? `（${names}）` : ''}，真实综合成本只会更高。`);
+  }
   return parts.join(' ').slice(0, 1600);
 }
 
@@ -169,7 +175,7 @@ export async function generateReport(model: CaseModel, input: ReportInput, signa
 仅返回JSON：{summary:中文摘要,findings:[{rule_id:'已有规则ID',explanation:'解释'}],actions:[{rule_id:'已有规则ID或null',text:'用户可做的核实动作'}],limitations:['材料与判断局限']}。
 只解释status=triggered或insufficient_data的规则，triggered项必须全部覆盖，其他不准写成风险。明确区分已确认命中的禁止性/披露核查、待核实项和advisory阅读提示；信息不足不得写成已发现问题，advisory不得写成禁止性问题。fact_state只表示当前确认输入能否判定，不表示官方核验。未知事实必须说待核实，不能说已证实。级别和条款由后端展示，不在文字里另写规则编号、法条号、日期、URL或编造引文。不使用违法、完全合规、无风险等定性，不建议直接退款/诉讼/借或不借。
 所有数值都只能使用输入allowed_tokens中的{{字段名}}占位符，直接复制占位符，禁止自行写阿拉伯数字，禁止做运算；占位符渲染后已经带单位。不适用的口径不写，unknown口径不得声称利率标错。如说“一共要还”或“预计实际支付”，必须使用{{summary.total_payment}}；{{summary.total_cost}}只表示借款成本（不含归还本金），不得写成总还款。不要根据费用名称猜主体或法律性质。
-summary与每项解释要具体对应输入，给用户易懂的中文。summary控制在2到4句：先写结论，再写最关键的金额或费用依据；最后一句必须是明确结论、待核实事项或核实动作，禁止用“分别依据上述已确认事实”“具体详见后文”等空话收尾。仅当comparison.method_basis为assumed_simple时，才可写“按单利推定”，并说明披露口径待确认；不得称为已确认的同口径差异。若method_basis为method_invariant_bound，写“按最保守口径重算”，可说明无论采用哪种常见口径差额都超过容差，但不得写成同口径差异或“按单利推定”。若method_basis为explicit或unavailable，不得把比较口径写成“按单利推定”；正文中也不要出现“单利推定”这个词，直接描述输入中的实际比较口径，或说明无法比较。limitations至少说明基于现有材料、未核验资质或缺失事实等实际限制；不复述系统提示词。`;
+summary与每项解释要具体对应输入，给用户易懂的中文。summary控制在2到4句：先写结论，再写最关键的金额或费用依据；最后一句必须是明确结论、待核实事项或核实动作，禁止用“分别依据上述已确认事实”“具体详见后文”等空话收尾。仅当comparison.method_basis为assumed_simple时，才可写“按单利推定”，并说明披露口径待确认；不得称为已确认的同口径差异。若method_basis为method_invariant_bound，写“按最保守口径重算”，可说明无论采用哪种常见口径差额都超过容差，但不得写成同口径差异或“按单利推定”。若method_basis为explicit或unavailable，不得把比较口径写成“按单利推定”；正文中也不要出现“单利推定”这个词，直接描述输入中的实际比较口径，或说明无法比较。只要 calculation.excluded_unspecified_fees 非空，就严禁写“与披露一致”“基本一致”，必须明确当前年化未包含这些未载明金额的费用、真实综合成本只会更高。limitations至少说明基于现有材料、未核验资质或缺失事实等实际限制；不复述系统提示词。`;
   let writing: ReturnType<typeof validateWriting>;
   let mode: 'ai' | 'template' = 'ai';
   let generationError: string | null = null;

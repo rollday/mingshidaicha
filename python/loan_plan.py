@@ -10,9 +10,9 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from typing import Any
 
 try:
-    from .calculation import CalculationError, calculate
+    from .calculation import CalculationError, build_comparison, calculate
 except ImportError:  # worker.py is also launched directly from the python directory
-    from calculation import CalculationError, calculate
+    from calculation import CalculationError, build_comparison, calculate
 
 
 _DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
@@ -456,6 +456,19 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             calculation_result['xirr_apr'] = dated_result['xirr_apr']
             if calculation_input['quoted_method'] == 'xirr':
                 calculation_result['comparison'] = dated_result['comparison']
+            elif calculation_input['quoted_method'] == 'unknown' and calculation_input.get('quoted_apr') is not None:
+                # 定期口径那一轮还没有 xirr，补算后必须用完整的候选口径重做下界判定，
+                # 否则“口径无关”的结论会漏掉按实际日期年化这一端。
+                calculation_result['comparison'] = build_comparison(
+                    calculation_input['quoted_apr'],
+                    calculation_input.get('comparison_tolerance_pp', '0.5'),
+                    {'nominal': calculation_result.get('nominal_apr'),
+                     'effective': calculation_result.get('effective_apr'),
+                     'simple': calculation_result.get('simple_apr'),
+                     'xirr': calculation_result.get('xirr_apr')},
+                    'unknown',
+                    len(calculation_result['cashflows']),
+                )
         total_repayment = sum(payment_amounts, _ZERO)
         return {
             "input": calculation_input,

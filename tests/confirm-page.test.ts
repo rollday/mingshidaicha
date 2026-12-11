@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseMoneyText, parsePercentText, percentDraft } from '../frontend/src/lib/money-input.ts';
-import { booleanFact, feeBlockers, feeGaps, feeVerdict, routeQuestion, setBooleanFact } from '../frontend/src/lib/fee-decision.ts';
+import { booleanFact, commitFeeAmount, feeBlockers, feeGaps, feeVerdict, routeQuestion, setBooleanFact } from '../frontend/src/lib/fee-decision.ts';
 import type { CaseFacts } from '../src/domain.ts';
 
 const s2 = (): CaseFacts => ({
@@ -53,6 +53,25 @@ test('a fee priced only in a separate agreement is submittable and explained as 
   const verdict = feeVerdict(facts.fees[0]!, facts);
   assert.match(verdict.sentence, /另行签署的协议/);
   assert.match(verdict.detail, /成本下界/);
+});
+
+test('a separately priced fee does not nag for timing or inclusion it cannot know yet', () => {
+  const facts = s2();
+  facts.fees[0]!.amount = null;
+  facts.fees[0]!.timing = 'unknown';
+  facts.fees[0]!.included_in_cashflows = null;
+  facts.fees[0]!.pricing_status = 'external_unspecified';
+  // 收费时间和计入方式都只能等那份协议，不再列成待补项，否则用户会以为必须先答才能提交。
+  assert.deepEqual(feeGaps(facts), []);
+});
+
+test('committing an amount clears the "amount not stated" mark so rules stop reporting it', () => {
+  const fee = { ...s2().fees[0]!, amount: null, pricing_status: 'external_unspecified' as const };
+  const filled = commitFeeAmount(fee, '120');
+  assert.equal(filled.amount, '120');
+  assert.equal(filled.pricing_status, 'stated');
+  // 清空金额时保留原标记，交给 feeGaps 重新提示金额。
+  assert.equal(commitFeeAmount(filled, null).pricing_status, 'stated');
 });
 
 test('unknown answers stay submittable; only a completely empty fee blocks', () => {

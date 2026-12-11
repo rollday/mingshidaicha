@@ -141,7 +141,7 @@ test('bank-only material marks R05 as not covered instead of a pending suspicion
   assert.match(row.reason, /未见平台或第三方收款线索/);
 });
 
-test('a fee priced only in a separate agreement turns disclosure checks into real findings', () => {
+test('a fee priced only in a separate agreement never red-flags an unchecked disclosure table', () => {
   const facts: CaseFacts = {
     ...baseFacts,
     fees: [{
@@ -151,14 +151,67 @@ test('a fee priced only in a separate agreement turns disclosure checks into rea
     }],
   };
   const rows = run(facts);
-  assert.equal(byId(rows, 'R03').status, 'triggered');
+  // 没确认“未列入明示表”就不能判禁止性红牌，只能转实质待核，且不能被缺件卡吞掉。
+  assert.equal(byId(rows, 'R03').status, 'insufficient_data');
+  assert.equal(byId(rows, 'R03').pending_group, 'substantive');
   assert.match(byId(rows, 'R03').reason, /另行签署的协议/);
-  assert.equal(byId(rows, 'R04').status, 'triggered');
-  assert.match(byId(rows, 'R04').reason, /未载明其金额或标准/);
-  // 明示表被标为完整时，不直接断言“明示表缺项”，而是转成实质待核。
-  assert.equal(byId(rows, 'R01').status, 'insufficient_data');
-  assert.equal(byId(rows, 'R01').pending_group, 'substantive');
-  assert.match(byId(rows, 'R01').reason, /请核对明示表是否确已列明/);
+  assert.match(byId(rows, 'R03').reason, /需核对明示表/);
+  // 是否计入披露成本尚未确认：只能算实质待核，不能写成已确认未计入。
+  assert.equal(byId(rows, 'R04').status, 'insufficient_data');
+  assert.equal(byId(rows, 'R04').pending_group, 'substantive');
+  assert.match(byId(rows, 'R04').reason, /待核实/);
+});
+
+test('a separately priced fee stays visible when the disclosure table itself was not supplied', () => {
+  const facts: CaseFacts = {
+    ...baseFacts,
+    disclosure: { ...baseFacts.disclosure, present: null, items_complete: null },
+    fees: [{
+      id: 'guarantee', name: '委托担保费', amount: null, timing: 'per_period', period: null,
+      payee: '某担保公司', payee_type: 'guarantor', in_disclosure: null, included_in_cashflows: false,
+      included_in_disclosed_cost: null, contingent: false, pricing_status: 'external_unspecified',
+    }],
+  };
+  const rows = run(facts);
+  // 高危外部费用不能被“缺少明示表”合并卡吞掉，必须留在实质待核区。
+  for (const id of ['R01', 'R03', 'R04']) {
+    assert.equal(byId(rows, id).status, 'insufficient_data', id);
+    assert.equal(byId(rows, id).pending_group, 'substantive', id);
+  }
+  assert.equal(byId(rows, 'R03').status === 'triggered', false);
+});
+
+test('an on-file disclosure table without the separately priced fee standard is a real disclosure gap', () => {
+  const facts: CaseFacts = {
+    ...baseFacts,
+    fees: [{
+      id: 'guarantee', name: '委托担保费', amount: null, timing: 'per_period', period: null,
+      payee: '某担保公司', payee_type: 'guarantor', in_disclosure: true, included_in_cashflows: false,
+      included_in_disclosed_cost: true, contingent: false, pricing_status: 'external_unspecified',
+    }],
+  };
+  const rows = run(facts);
+  // 明示表在手上，却把收费标准推给另签协议：属于披露不完整，可以判命中。
+  assert.equal(byId(rows, 'R01').status, 'triggered');
+  assert.match(byId(rows, 'R01').reason, /未载明该标准/);
+  // 已确认计入披露成本的增信费用不再算 R04 问题。
+  assert.equal(byId(rows, 'R04').status, 'not_triggered');
+});
+
+test('filling in the amount stops the "amount not stated" wording even if the flag lingers', () => {
+  const facts: CaseFacts = {
+    ...baseFacts,
+    fees: [{
+      id: 'guarantee', name: '委托担保费', amount: '120', timing: 'per_period', period: null,
+      payee: '某担保公司', payee_type: 'guarantor', in_disclosure: true, included_in_cashflows: false,
+      included_in_disclosed_cost: true, contingent: false, pricing_status: 'external_unspecified',
+    }],
+  };
+  const rows = run(facts);
+  assert.equal(byId(rows, 'R01').status, 'not_triggered');
+  assert.equal(byId(rows, 'R03').status, 'not_triggered');
+  assert.equal(byId(rows, 'R04').status, 'not_triggered');
+  assert.doesNotMatch(byId(rows, 'R03').reason, /未载明/);
 });
 
 test('R02 confirms an unknown-method gap only when the conservative bound still exceeds tolerance', () => {

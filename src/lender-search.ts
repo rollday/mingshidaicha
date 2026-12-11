@@ -287,7 +287,9 @@ export class LenderSearchService {
         try {
           const response = await caller!(makeInput(institutionName, category), signal, timeout);
           if (signal.aborted) throw abortError();
-          const sources = parseLenderSearchSources(response, institutionName);
+          const parsed = parseLenderSearchSources(response, institutionName);
+          // 处罚类结果只保留名称能对上的条目：搜索引擎常带回同名相近机构的罚单新闻。
+          const sources = category.kind === 'penalty' ? parsed.filter(source => source.name_match) : parsed;
           const result:LenderSearchCategory={ kind: category.kind, status: sources.length ? 'sources_found' : 'no_indexed_results', sources };
           onCategory?.(result);return result;
         } catch (error) {

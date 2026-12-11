@@ -27,6 +27,20 @@ const payeeNames: Record<CaseFacts['fees'][number]['payee_type'], string> = {
   lender: '放贷方', platform: '平台', guarantor: '担保方', other: '其他主体', unknown: '主体待确认',
 };
 
+/** 预填规则代码只用于内部追溯，界面上给人看的是这句话。 */
+const prefillRuleLabels: Record<string, string> = {
+  U_NET_NAMED: '原文明示从到账金额中扣除此项费用',
+  P_TOTAL_NAMED: '原文明示每期还款额已经包含此项费用',
+  U_SEPARATE_NAMED: '原文明示此项费用在实际到账之外另收',
+  N_SEPARATE_NAMED: '原文明示此项费用在每期还款之外另收',
+  A1_VERIFIED_ANNUITY: '先按本金、利率和期数独立复核每期本息，再确认此项为额外每期收费',
+  'sep-explicit': '原文明示此项费用需要另行支付',
+  'separate-explicit': '原文明示此项费用需要另行支付',
+  'fee-included-explicit': '原文明示每期还款额已经包含此项费用',
+  'net-disbursement': '原文明示已从到账净额中扣除此项费用',
+};
+const prefillRuleLabel = (ruleId: string) => prefillRuleLabels[ruleId] ?? '按原文摘录推定';
+
 function feeAccountingLabel(fee: CaseFacts['fees'][number]): string {
   if (fee.contingent === true) return '或有费用，不计入常规成本';
   if (fee.contingent === null) return '费用发生条件待确认';
@@ -255,14 +269,19 @@ export function FeeTable({ report }: { report: AuditReport }) {
                   <td className="py-3 align-top max-sm:py-0 max-sm:text-right">{disclosureTag(report.facts.disclosure.present, interestEvidence, 'interest-evidence', 'table')}</td>
                 </tr>
               ) : null}
-              {regular.map((fee) => (
-                <tr key={fee.id} className="border-t border-line max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-baseline max-sm:gap-x-3 max-sm:py-3">
-                  <td className="py-3 pr-4 align-top max-sm:py-0 max-sm:pr-0">{feeLabel(fee, termPeriods)}</td>
-                  <td className="py-3 pr-4 text-right align-top num whitespace-nowrap max-sm:py-0 max-sm:pr-0">{feeDisplayTotal(fee, totals, termPeriods) === null ? '—' : money(feeDisplayTotal(fee, totals, termPeriods))}</td>
-                  <td className="py-3 pr-4 align-top text-ink-soft max-sm:py-0 max-sm:pr-0 max-sm:text-xs max-sm:text-mute">{fee.payee ?? payeeNames[fee.payee_type]}</td>
-                  <td className="py-3 align-top max-sm:py-0 max-sm:text-right">{disclosureTag(fee.in_disclosure, feeEvidence(fee.id, report.facts, report.evidence), feeAnchor(fee))}</td>
-                </tr>
-              ))}
+              {regular.map((fee) => {
+                // 主表默认可见，未载明金额的费用必须在这里就标出来，不能只藏在折叠明细里。
+                const externalUnspecified = fee.pricing_status === 'external_unspecified' && fee.amount === null;
+                const total = feeDisplayTotal(fee, totals, termPeriods);
+                return (
+                  <tr key={fee.id} className="border-t border-line max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-baseline max-sm:gap-x-3 max-sm:py-3">
+                    <td className="py-3 pr-4 align-top max-sm:py-0 max-sm:pr-0">{feeLabel(fee, termPeriods)}{externalUnspecified ? <Tag tone="amber">未载明金额</Tag> : null}</td>
+                    <td className="py-3 pr-4 text-right align-top num whitespace-nowrap max-sm:py-0 max-sm:pr-0">{externalUnspecified ? <span className="text-amber">未载明（见关联协议）</span> : total === null ? '—' : money(total)}</td>
+                    <td className="py-3 pr-4 align-top text-ink-soft max-sm:py-0 max-sm:pr-0 max-sm:text-xs max-sm:text-mute">{fee.payee ?? payeeNames[fee.payee_type]}</td>
+                    <td className="py-3 align-top max-sm:py-0 max-sm:text-right">{disclosureTag(fee.in_disclosure, feeEvidence(fee.id, report.facts, report.evidence), feeAnchor(fee))}</td>
+                  </tr>
+                );
+              })}
               <tr className="border-t-2 border-line-strong max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-baseline max-sm:gap-x-3 max-sm:py-3">
                 <td className="py-3 pr-4 font-semibold max-sm:py-0 max-sm:pr-0">全期实际支付</td>
                 <td className="py-3 pr-4 text-right font-semibold num whitespace-nowrap max-sm:py-0 max-sm:pr-0">{totalPayment === null ? '—' : money(totalPayment)}</td>
@@ -310,11 +329,11 @@ export function FeeTable({ report }: { report: AuditReport }) {
                   const fee = report.facts.fees.find((item) => item.id === prefill.fee_id);
                   const current = fee ? (fee as unknown as Record<string, unknown>)[prefill.field.split('.').at(-1)!] : undefined;
                   const status = !fee ? '预填后费用已删除' : current === prefill.value ? '按原文预填' : '预填后已修改';
-                  const sources = report.evidence.filter((item) => prefill.evidence_ids.includes(item.id));
+                  const sources = dedupeEvidence(report.evidence.filter((item) => prefill.evidence_ids.includes(item.id)));
                   return <details key={`${prefill.fee_id}-${prefill.field}-${index}`} className="mt-3 rounded-md bg-canvas p-3 text-sm">
-                    <summary className="cursor-pointer">{fee?.name ?? `已删除费用（${prefill.fee_id}）`} · {status}</summary>
+                    <summary className="cursor-pointer">{fee?.name ?? '预填后已删除的费用'} · {status}</summary>
                     <p className="mt-2">初始预填：{{ in_period_payment: '已含在还款额中', deducted_from_disbursement: '已在到账净额中扣除', separate_charge: '另计入现金流' }[prefill.treatment]}；{prefill.reason}</p>
-                    <p className="mt-1 text-xs text-mute">预填规则：{prefill.rule_id}</p>
+                    <p className="mt-1 text-xs text-mute">预填依据：{prefillRuleLabel(prefill.rule_id)}</p>
                     {sources.map((source) => <blockquote key={source.id} className="mt-2 border-l-2 border-line pl-3">
                       <p className="text-xs text-mute">{evidenceSourceLabel(source, labels)}</p>
                       <p className="mt-1 whitespace-pre-wrap break-words">{source.quote}</p>

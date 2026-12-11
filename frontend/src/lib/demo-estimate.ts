@@ -9,10 +9,11 @@ const PERIOD_PAYMENT = 888.49;
 export type DemoFeeEstimate = {
   fee_total: number;
   monthly_rate: number;
+  /** 名义年化 = 月利率 × 12，与明示表主口径一致。 */
   annual_rate: number;
   /** 同样算法下不计这笔服务费的年化，作为对比基准。 */
   base_annual_rate: number;
-  /** 含费年化减不含费年化，只在同一算法内可比，不能与合同名义年化相减。 */
+  /** 含费年化减不含费年化，只在同一算法内可比。 */
   extra_pp: number;
 };
 
@@ -34,7 +35,10 @@ function monthlyIrr(payment: number): number {
   return (low + high) / 2;
 }
 
-const annualize = (monthlyRate: number) => (1 + monthlyRate) ** PERIODS - 1;
+/** 与明示表、报告页使用同一主口径：月利率 × 12（名义年化）。
+ * 换成复利年化会让同一笔 1 万 / 12 期 / 888.49 元在首屏显示 25.0%、
+ * 而点进样本报告却是 22.53%，同一屏自相矛盾。 */
+const annualize = (monthlyRate: number) => monthlyRate * PERIODS;
 
 export function estimateDemoFee(fee: number): DemoFeeEstimate {
   const safeFee = Number.isFinite(fee) ? Math.min(500, Math.max(0, fee)) : 0;
@@ -56,5 +60,5 @@ export function formatDemoFee(estimate: DemoFeeEstimate): string {
   const annual = `${(estimate.annual_rate * 100).toFixed(1)}%`;
   const base = `${(estimate.base_annual_rate * 100).toFixed(1)}%`;
   const extra = `${estimate.extra_pp.toFixed(1)} 个百分点`;
-  return `另付费用合计 ${estimate.fee_total.toLocaleString('zh-CN')} 元（12 期），按实际现金流折算年化约 ${annual}；同样算法下不计这笔服务费约 ${base}，两者相差 ${extra}。`;
+  return `另付费用合计 ${estimate.fee_total.toLocaleString('zh-CN')} 元（12 期），按明示表名义年化口径（月利率×12）折算约 ${annual}；同样口径下不计这笔服务费约 ${base}，两者相差 ${extra}。`;
 }

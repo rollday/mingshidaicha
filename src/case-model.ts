@@ -40,6 +40,8 @@ function verifyExtractionEvidence(output: CaseExtraction, materials: SourceMater
 }
 
 const RETRY_BASE_MS = 250;
+/** 网关抖动通常持续 1–2 秒：瞬态错误单独退避两次，不占用结构纠错预算。 */
+const TRANSIENT_DELAYS_MS = [600, 1500];
 
 export class CaseModel {
   settings: Config;  client?: OpenAI;
@@ -84,29 +86,32 @@ export class CaseModel {
     return requestOnce();
   }
 
-  async json(system: string, content: string | ChatCompletionContentPart[], signal: AbortSignal, progress: (bytes: number) => void, onDelta?: (delta:string)=>void, onRetry?: () => void, retryBudget: { remaining: number } = { remaining: 1 }): Promise<unknown> {
-    // 一次网络抖动或 429 不该让整份材料作废：对可重试错误退避重试一次，
-    // 预算与结构校验共用，保证整条链路最多两次请求。
+  async json(system: string, content: string | ChatCompletionContentPart[], signal: AbortSignal, progress: (bytes: number) => void, onDelta?: (delta:string)=>void, onRetry?: () => void, retryBudget: { remaining: number } = { remaining: 1 }, transientBudget: { remaining: number } = { remaining: TRANSIENT_DELAYS_MS.length }): Promise<unknown> {
+    // 网络抖动/429 与“JSON 结构不对”是两类问题：各自独立计数，
+    // 否则一次 5xx 就会把后面的结构纠错机会一起吃掉。
     for (;;) {
       try {
         return await this.jsonOnce(system, content, signal, progress, onDelta);
       } catch (error) {
         if (signal.aborted) throw new AppError('TASK_CANCELLED', '任务已取消。', 499);
-        const retryable = error instanceof AppError
-          && (error.code === 'MODEL_INVALID_JSON' || error.code === 'MODEL_RATE_LIMIT' || error.code === 'MODEL_UNAVAILABLE');
-        if (!retryable || retryBudget.remaining <= 0) throw error;
-        retryBudget.remaining--;
+        const code = error instanceof AppError ? error.code : null;
+        const transient = code === 'MODEL_RATE_LIMIT' || code === 'MODEL_UNAVAILABLE';
+        const retryable = transient || code === 'MODEL_INVALID_JSON';
+        const budget = transient ? transientBudget : retryBudget;
+        if (!retryable || budget.remaining <= 0) throw error;
+        budget.remaining--;
         onRetry?.();
-        await this.backoff(retryBudget.remaining, signal);
+        await this.backoff(transient
+          ? TRANSIENT_DELAYS_MS[TRANSIENT_DELAYS_MS.length - 1 - budget.remaining]!
+          : RETRY_BASE_MS, signal);
       }
     }
   }
 
-  private backoff(remaining: number, signal: AbortSignal): Promise<void> {
-    const delay = RETRY_BASE_MS * 2 ** Math.max(0, 1 - remaining) + Math.floor(Math.random() * 100);
+  private backoff(delay: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal.aborted) return reject(new AppError('TASK_CANCELLED', '任务已取消。', 499));
-      const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, delay);
+      const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, delay + Math.floor(Math.random() * 100));
       const onAbort = () => { clearTimeout(timer); reject(new AppError('TASK_CANCELLED', '任务已取消。', 499)); };
       signal.addEventListener('abort', onAbort, { once: true });
     });

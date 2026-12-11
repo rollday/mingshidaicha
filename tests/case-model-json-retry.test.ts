@@ -80,11 +80,24 @@ test('does not retry an incomplete model response', async () => {
   assert.equal(fixture.callCount(), 1);
 });
 
-test('retries a transient network failure once before giving up', async () => {
+test('retries a transient network failure twice before giving up', async () => {
   const fixture = modelWith(() => { throw new Error('network unavailable'); });
 
   await assert.rejects(json(fixture.model), { code: 'MODEL_UNAVAILABLE' });
-  assert.equal(fixture.callCount(), 2);
+  assert.equal(fixture.callCount(), 3);
+});
+
+test('a transient failure does not consume the JSON structure repair budget', async () => {
+  // 第一次网络失败、第二次结构不对、第三次结构修好：两类预算互不侵占。
+  const responses = ['network', '{}', '{"facts":{},"evidence":[],"questions":[],"conflicts":[]}'];
+  const fixture = modelWith(call => {
+    if (responses[call - 1] === 'network') throw new Error('network unavailable');
+    return responseStream(responses[call - 1]!);
+  });
+
+  const result = await fixture.model.extract([], undefined, new AbortController().signal, () => {});
+  assert.deepEqual(result.evidence, []);
+  assert.equal(fixture.callCount(), 3);
 });
 
 test('does not retry after cancellation', async () => {

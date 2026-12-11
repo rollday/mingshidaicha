@@ -135,6 +135,7 @@ _FEE_FIELD_LABELS = {
     "name": "名称", "amount": "金额", "timing": "发生时间", "payee": "收取主体", "payee_type": "收取主体类型",
     "in_disclosure": "列在明示表", "included_in_cashflows": "是否已含在到账或还款额中",
     "included_in_disclosed_cost": "计入明示年化", "contingent": "或有费用", "period": "指定期次",
+    "pricing_status": "金额是否载明",
 }
 _REPAYMENT_FIELD_LABELS = {"amount": "还款金额", "date": "还款日期", "period": "期次"}
 _ENUM_LABELS = {
@@ -145,6 +146,7 @@ _ENUM_LABELS = {
     "nominal": "名义年化", "effective": "复利年化", "simple": "单利年化", "xirr": "按实际日期年化",
     "upfront": "放款时收取", "per_period": "每期收取", "at_maturity": "到期收取", "specific_period": "指定期收取",
     "borrower": "借款人", "training_provider": "培训机构", "third_party": "第三方",
+    "stated": "已写明金额", "external_unspecified": "另行签署协议、本次未载明",
 }
 _PREFILL_RULES = {
     "U_NET_NAMED": "原文明示从到账金额中扣除此项费用",
@@ -432,7 +434,7 @@ def _append_key_metrics(story: list[Any], report: dict[str, Any], styles: dict[s
         ["比较差额", gap],
         ["还款计划合计（另付费用单列）", _money(summary.get("total_repayment"))],
         ["另付费用合计", _money(summary.get("total_additional_fees"))],
-        ["预计实际支付", f"{_money(summary.get('total_payment'))}（还款计划 {_money(summary.get('total_repayment'))} + 另付费用 {_money(summary.get('total_additional_fees'))}）"],
+        ["预计实际支付", _money(summary.get("total_payment"))],
         ["借款成本（不含还本）", _money(summary.get("total_cost"))],
     ]
     _section(story, "核心数字", styles)

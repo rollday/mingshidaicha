@@ -114,25 +114,29 @@ export function evaluateRules(
   };
 
   // 合同约定“另行签署协议”但本次材料未载明金额的正常费用：不阻断核算，但必须算作披露缺项。
-  const externalUnspecified = facts.fees.filter(fee => fee.contingent === false && fee.pricing_status === 'external_unspecified');
+  // 金额一经补填（amount 非空）就不再是“未载明”，否则会把已核实的费用继续报成缺项。
+  const externalUnspecified = facts.fees.filter(fee => fee.contingent === false
+    && fee.pricing_status === 'external_unspecified' && fee.amount === null);
   const externalNames = externalUnspecified.slice(0, 3).map(fee => fee.name).join('、');
 
   push('R01', facts.disclosure.present === false || facts.disclosure.items_complete === false
     ? 'triggered'
     : externalUnspecified.length
-      ? 'insufficient_data'
+      ? facts.disclosure.present === true ? 'triggered' : 'insufficient_data'
       : facts.disclosure.present === true && facts.disclosure.items_complete === true
         ? 'not_triggered'
         : 'insufficient_data',
   facts.disclosure.present === false || facts.disclosure.items_complete === false
     ? '现有事实明确显示综合融资成本明示表缺失或项目不完整。'
     : externalUnspecified.length
-      ? `已确认 ${externalUnspecified.length} 项已约定收费（${externalNames}）只指向另行签署的协议、未载明标准，请核对明示表是否确已列明该收费标准。`
+      ? facts.disclosure.present === true
+        ? `明示表虽已提供，但 ${externalUnspecified.length} 项已约定收费（${externalNames}）的收费标准只指向另行签署的协议，明示表未载明该标准。`
+        : `现有材料中有 ${externalUnspecified.length} 项已约定收费（${externalNames}）只指向另行签署的协议、未载明标准；明示表是否已列明该收费标准待核实。`
       : facts.disclosure.present === true && facts.disclosure.items_complete === true
         ? '现有事实标记明示表存在且项目完整；本规则未发现明确缺项。'
         : '明示表是否存在或项目是否完整未知，不能据此视为合规。',
   '核对明示表是否列明本金、各息费项目、收取方式、标准、主体及年化综合成本。', disclosureFields,
-  disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
+  externalUnspecified.length ? 'substantive' : disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
 
   const comparison = resultValue?.calculation.comparison;
   const status = comparisonStatus(comparison);
@@ -163,39 +167,45 @@ export function evaluateRules(
   const normalFees = facts.fees.filter((fee) => fee.contingent === false);
   const undisclosedNormal = normalFees.filter((fee) => fee.in_disclosure === false);
   const unknownNormalDisclosure = facts.fees.some(fee => fee.contingent === null) || normalFees.some((fee) => fee.in_disclosure === null);
-  push('R03', undisclosedNormal.length || externalUnspecified.length
+  // R03 的禁止性构成要件是“已确认未列入明示表”。只有 in_disclosure === false 才算确认；
+  // 只在另签协议中定价、明示表情况未确认的费用，只能转实质待核，不能直接判红。
+  push('R03', undisclosedNormal.length
     ? 'triggered'
-    : unknownNormalDisclosure || facts.disclosure.items_complete !== true
+    : externalUnspecified.length || unknownNormalDisclosure || facts.disclosure.items_complete !== true
       ? 'insufficient_data'
       : 'not_triggered',
   undisclosedNormal.length
     ? `已确认 ${undisclosedNormal.length} 项正常履约费用未列入明示表。`
     : externalUnspecified.length
-      ? `已确认 ${externalUnspecified.length} 项正常履约费用只在另行签署的协议中约定，本次材料未载明其金额或标准。`
+      ? externalUnspecified.every(fee => fee.in_disclosure === true)
+        ? `明示表已列 ${externalUnspecified.length} 项正常履约费用，但收费标准只在另行签署的协议中约定，本次材料未载明，需索取该协议核对。`
+        : `有 ${externalUnspecified.length} 项正常履约费用只在另行签署的协议中约定，本次材料未载明其金额或标准，需核对明示表是否列明该项及收费标准。`
       : unknownNormalDisclosure || facts.disclosure.items_complete !== true
         ? '正常履约费用的披露情况或费用清单完整性未知。'
         : '已知正常履约费用均列入明示表，或明示项目完整且未发现缺项。',
   '逐项核对利息、分期费及其他正常履约费用的披露。', feeFields.concat(disclosureFields),
-  disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
+  externalUnspecified.length ? 'substantive' : disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
 
   const enhancementFees = normalFees.filter((fee) => fee.payee_type === 'guarantor' || /增信|担保/.test(fee.name));
   const omittedEnhancement = enhancementFees.filter((fee) => fee.included_in_disclosed_cost === false);
   const unknownEnhancement = facts.fees.some(fee => fee.contingent === null) || enhancementFees.some((fee) => fee.included_in_disclosed_cost === null);
-  const externalEnhancement = externalUnspecified.filter(fee => fee.payee_type === 'guarantor' || /增信|担保|保证保险/.test(fee.name));
-  push('R04', omittedEnhancement.length || externalEnhancement.length
+  // 只在另行签署协议中定价的增信费用：已确认计入披露成本就不再是问题；只有尚未确认才转实质待核。
+  const externalEnhancement = externalUnspecified.filter(fee =>
+    (fee.payee_type === 'guarantor' || /增信|担保|保证保险/.test(fee.name)) && fee.included_in_disclosed_cost !== true);
+  push('R04', omittedEnhancement.length
     ? 'triggered'
-    : unknownEnhancement || facts.disclosure.items_complete !== true
+    : externalEnhancement.length || unknownEnhancement || facts.disclosure.items_complete !== true
       ? 'insufficient_data'
       : 'not_triggered',
   omittedEnhancement.length
     ? `已确认 ${omittedEnhancement.length} 项正常增信费用未计入披露的综合融资成本。`
     : externalEnhancement.length
-      ? `已确认 ${externalEnhancement.length} 项增信费用只在另行签署的协议中约定，本次材料未载明其金额或标准，尚不能确认是否计入披露的综合融资成本。`
+      ? `已确认 ${externalEnhancement.length} 项增信费用只在另行签署的协议中约定，本次材料未载明其金额或标准，是否计入披露的综合融资成本待核实。`
       : unknownEnhancement || facts.disclosure.items_complete !== true
         ? '是否存在或是否计入正常增信费用未知。'
         : '已知正常增信费用均已计入，或完整披露事实未显示该项缺失。',
   '核对担保、保证保险等正常增信费用是否纳入综合融资成本计算。', feeFields.concat(disclosureFields),
-  disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
+  externalEnhancement.length ? 'substantive' : disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
 
   // A known platform fee does not cease to be a fee because its amount or
   // disclosure status is unknown. An explicitly zero amount is not a charge.

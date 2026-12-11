@@ -94,6 +94,23 @@ function rateLines(pageText: string): { text: string; start: number }[] {
   return out;
 }
 
+/** 只在原文真的写了口径词时才认定口径；同时出现两种说法视为未标注。 */
+function methodInText(text: string): Method {
+  const clean = text.normalize('NFKC');
+  const found: Method[] = [];
+  if (/XIRR|按实际日期年化/i.test(clean)) found.push('xirr');
+  if (/单利/.test(clean)) found.push('simple');
+  if (/复利|有效年化/.test(clean)) found.push('effective');
+  if (/名义/.test(clean)) found.push('nominal');
+  return found.length === 1 ? found[0]! : 'unknown';
+}
+
+/** 有其它正常费用时，单纯的“贷款利率/利息”不能当作综合融资成本年化。 */
+function pureInterestWording(quote: string): boolean {
+  return !/综合|融资成本|资金成本|明示|总成本|APR/i.test(quote)
+    && /贷款|借款|执行|合同|利息/.test(quote) && /利率|利息/.test(quote);
+}
+
 /** Use source lines for an aggregate APR and its method, even if the model omitted them. */
 export function groundDisclosedRate(extraction: CaseExtraction, materials: SourceMaterial[]): void {
   const totals: RateSource[] = [], interestOnly: RateSource[] = [];
@@ -132,19 +149,25 @@ export function groundDisclosedRate(extraction: CaseExtraction, materials: Sourc
   const methods = new Set(candidates.map(item => item.method).filter(method => method !== 'unknown'));
   const quote = values.size === 1 ? candidates[0] : undefined;
   const hadRate = extraction.facts.disclosure.quoted_apr !== null;
-  const hadMethod = extraction.facts.disclosure.quoted_method;
   // Third-level check: the pattern may miss an unusual wording, but the model
   // still quoted the exact percentage from the same source. Keep it rather than
   // erasing a value the reader can see in the material.
   let preserved: Evidence[] = [];
   let kept: string | null = null;
+  let keptMethod: Method = 'unknown';
   if (!quote && values.size === 0 && hadRate) {
     const target = normalize(extraction.facts.disclosure.quoted_apr!);
     const hit = modelRateEvidence.find(item => [...item.quote.normalize('NFKC').matchAll(/(\d{1,6}(?:\.\d{1,18})?)\s*%/g)]
       .some(match => shiftLeft(match[1]!, 2) === target));
-    if (hit) { preserved = [hit]; kept = extraction.facts.disclosure.quoted_apr; }
+    // 材料里另有正常费用时，把“贷款利率 12%”当成综合融资成本年化会漏掉全部费用。
+    if (hit && !(potentialNormalFees && pureInterestWording(hit.quote))) {
+      preserved = [hit];
+      kept = extraction.facts.disclosure.quoted_apr;
+      // 兜底保留的数值同样要能追到原文口径；原文没写就落回 unknown，不沿用模型猜测。
+      keptMethod = methodInText(hit.quote);
+    }
   }
-  const method: Method = quote ? (methods.size === 1 ? [...methods][0]! : 'unknown') : hadMethod;
+  const method: Method = quote ? (methods.size === 1 ? [...methods][0]! : 'unknown') : kept !== null ? keptMethod : 'unknown';
   extraction.facts.disclosure.quoted_apr = quote?.value ?? kept;
   extraction.facts.disclosure.quoted_method = quote || kept !== null ? method : 'unknown';
   const preservedIds = new Set(preserved.map(item => item.id));
