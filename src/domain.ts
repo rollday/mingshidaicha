@@ -60,6 +60,8 @@ export type RuleResult = ReturnType<typeof import('../shared/rule-policy.ts').gr
   reason: string; action: string;
   citation: { document: string; article: string; quote: string; url: string; effective_date: string; verification: 'official_checked' | 'local_material_only' } | null;
   evidence_ids: string[];
+  /** 待核实的成因分类：实质疑点 / 缺明示表导致挂起 / 本次材料未覆盖。 */
+  pending_group?: 'substantive' | 'missing_disclosure_doc' | 'not_covered';
 };
 export type AprComparison = {
   method: string;

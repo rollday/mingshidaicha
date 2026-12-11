@@ -5,6 +5,29 @@ export type RuleStatus='triggered'|'not_triggered'|'insufficient_data'|'not_appl
 export type RuleLevel='red'|'yellow'|'blue';
 export type RuleFactState='sufficient'|'insufficient'|'not_applicable';
 export const natureLabels:Record<RuleNature,string>={prohibited:'禁止性核查',disclosure:'披露核查',advisory:'阅读提示'};
+/** 待核实项的成因分层：实质疑点 / 缺明示表挂起 / 本次材料未覆盖。 */
+export type PendingGroup='substantive'|'missing_disclosure_doc'|'not_covered';
+export const pendingGroupLabels:Record<PendingGroup,string>={substantive:'实质待核',missing_disclosure_doc:'需补传明示表',not_covered:'本次材料未覆盖'};
+/** 旧报告没有该字段时按“实质待核”处理，保持原有展示行为。 */
+export function pendingGroupOf(rule:{status:RuleStatus;pending_group?:string}):PendingGroup{
+  if(rule.status!=='insufficient_data')return 'substantive';
+  return rule.pending_group==='missing_disclosure_doc'||rule.pending_group==='not_covered'?rule.pending_group:'substantive';
+}
+/** 把规则分成：默认展开的实质待核、合并成一张卡的缺件项、折叠的未覆盖项。 */
+export function ruleListGroups<T extends {status:RuleStatus;pending_group?:string}>(rules:ReadonlyArray<T>){
+  const active:T[]=[],substantive:T[]=[],missingDocument:T[]=[],notCovered:T[]=[],folded:T[]=[];
+  for(const rule of rules){
+    if(rule.status==='triggered'){active.push(rule);continue;}
+    if(rule.status==='insufficient_data'){
+      const group=pendingGroupOf(rule);
+      if(group==='missing_disclosure_doc'){missingDocument.push(rule);continue;}
+      if(group==='not_covered'){notCovered.push(rule);folded.push(rule);continue;}
+      substantive.push(rule);active.push(rule);continue;
+    }
+    folded.push(rule);
+  }
+  return {active,substantive,missingDocument,notCovered,folded};
+}
 const defaults:Record<RuleNature,RuleLevel>={prohibited:'red',disclosure:'yellow',advisory:'blue'};
 export function defaultRuleLevel(nature:RuleNature):RuleLevel{return defaults[nature];}
 export function gradeRule(nature:RuleNature,status:RuleStatus){

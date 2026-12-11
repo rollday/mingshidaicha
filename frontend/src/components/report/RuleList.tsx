@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AuditReport, RuleResult } from '../../types/audit.ts';
-import { rulePresentation } from '../../../../shared/rule-policy.ts';
+import { rulePresentation, ruleListGroups } from '../../../../shared/rule-policy.ts';
 import { moneyPlain, percent } from '../../lib/format.ts';
 import { undisclosedSeparateFees } from '../../lib/report-display.ts';
-import { AccordionCard, Card, Tag, type Tone } from '../base/index.tsx';
+import { AccordionCard, Button, Card, Tag, type Tone } from '../base/index.tsx';
 import { resolveRuleHash, ruleAnchorId } from './rule-navigation.ts';
 
 type CopyState = 'copied' | 'manual' | undefined;
@@ -23,17 +23,18 @@ function scrollRuleIntoView(target: HTMLElement) {
   }
 }
 
-export function RuleList({ report }: { report: AuditReport }) {
+export function RuleList({ report, onReset }: { report: AuditReport; onReset: () => void }) {
   const [otherRulesOpen, setOtherRulesOpen] = useState(false);
   const [pendingRuleId, setPendingRuleId] = useState<string | null>(null);
-  const visibleByDefault = report.rules.filter((rule) => rule.status === 'triggered' || rule.status === 'insufficient_data');
-  const foldedRules = report.rules.filter((rule) => rule.status === 'not_triggered' || rule.status === 'not_applicable');
+  const { substantive: substantiveRules, missingDocument: missingDocRules, notCovered: notCoveredRules, folded: foldedRules } = ruleListGroups(report.rules);
+  const visibleByDefault = report.rules.filter((rule) => rule.status === 'triggered').concat(substantiveRules);
   const notTriggeredCount = foldedRules.filter((rule) => rule.status === 'not_triggered').length;
   const notApplicableCount = foldedRules.filter((rule) => rule.status === 'not_applicable').length;
   const levelWeight: Record<RuleResult['level'], number> = { red: 0, yellow: 1, blue: 2 };
   const visibleRules = [...visibleByDefault].sort((a, b) => levelWeight[a.level] - levelWeight[b.level] || a.rule_id.localeCompare(b.rule_id));
   const looseActions = [...new Set(report.narrative.actions.filter((action) => action.rule_id === null).map((action) => action.text.trim()).filter(Boolean))];
-  const { confirmed_issues: confirmed, pending_checks: pending } = report.conclusion.counts;
+  const confirmed = report.conclusion.counts.confirmed_issues;
+  const pending = substantiveRules.length;
   const heading = confirmed > 0
     ? `这份材料有 ${confirmed} 个已确认问题${pending > 0 ? `，${pending} 项待核实` : ''}`
     : pending > 0
@@ -93,14 +94,26 @@ export function RuleList({ report }: { report: AuditReport }) {
       </header>
       <div className="flex flex-col gap-3">
         {visibleRules.map((rule) => <IssueCard key={rule.rule_id} rule={rule} report={report} />)}
-        {visibleRules.length === 0 && report.rules.length ? (
+        {visibleRules.length === 0 && missingDocRules.length === 0 && report.rules.length ? (
           <Card><p className="text-sm text-mute">所有规则均已检查，材料中暂未发现需要提示的问题。</p></Card>
+        ) : null}
+        {missingDocRules.length ? (
+          <Card className="flex flex-col gap-3">
+            <div>
+              <h3 className="text-base font-medium">缺少《综合融资成本明示表》，{missingDocRules.length} 项披露核查暂无法完成</h3>
+              <p className="mt-1 text-sm text-mute">涉及 {missingDocRules.map((rule) => rule.rule_id).join('、')}；补传明示表后会重新核对，暂时不计入待核实数量。</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button onClick={onReset}>返回补传材料</Button>
+              <span className="text-xs text-mute">补传会开始一次新的核查，当前这份结果不再更新。</span>
+            </div>
+          </Card>
         ) : null}
         {looseActions.length ? <LooseActions actions={looseActions} /> : null}
         {foldedRules.length ? (
           <div className="scroll-mt-20">
             <AccordionCard
-              title={<span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1"><span>其他规则</span><span className="text-sm font-normal text-mute">未命中 {notTriggeredCount} 条 · 不适用 {notApplicableCount} 条</span></span>}
+              title={<span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1"><span>其他规则</span><span className="text-sm font-normal text-mute">未命中 {notTriggeredCount} 条 · 不适用 {notApplicableCount} 条{notCoveredRules.length ? ` · 本次材料未覆盖 ${notCoveredRules.length} 条` : ''}</span></span>}
               open={otherRulesOpen}
               onToggle={() => setOtherRulesOpen((open) => !open)}
               dense

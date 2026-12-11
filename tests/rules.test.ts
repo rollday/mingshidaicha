@@ -95,9 +95,38 @@ test('unknown facts remain insufficient rather than passing', () => {
     marketing_phrases: [],
   };
   const rows = run(facts, null);
-  for (const id of ['R01', 'R02', 'R03', 'R04', 'R05', 'R06', 'R07', 'R08', 'R09', 'R10']) {
+  for (const id of ['R01', 'R02', 'R03', 'R04', 'R05', 'R06', 'R07', 'R08', 'R10']) {
     assert.equal(byId(rows, id).status, 'insufficient_data', id);
   }
+  // 没有营销材料时不再挂成“待核实”，而是明确不适用，避免污染待核对计数。
+  assert.equal(byId(rows, 'R09').status, 'not_applicable');
+  assert.match(byId(rows, 'R09').reason, /未提供营销宣传页面/);
+});
+
+test('pending checks are split by cause so missing documents do not flood the list', () => {
+  const facts: CaseFacts = {
+    ...baseFacts,
+    lender: { name: null, type: 'unknown', licensed: null, internet_consumer_loan: null, internet_assisted: null },
+    borrower: { is_student: null, purpose: 'unknown' },
+    disclosure: { present: null, quoted_apr: null, quoted_method: 'unknown', items_complete: null, contingent_disclosed: null },
+    funds_to: 'unknown',
+    marketing_phrases: [],
+  };
+  const rows = run(facts, null);
+  // 缺明示表导致的挂起：合并成一张补件卡，不逐条刷屏。
+  for (const id of ['R01', 'R02', 'R03', 'R04', 'R10']) assert.equal(byId(rows, id).pending_group, 'missing_disclosure_doc', id);
+  // 关键事实未知：仍需逐项核实。
+  for (const id of ['R06', 'R07', 'R08']) assert.equal(byId(rows, id).pending_group, 'substantive', id);
+  // 已确认的规则不带待核分类。
+  assert.equal(byId(rows, 'R09').pending_group, undefined);
+});
+
+test('bank-only material marks R05 as not covered instead of a pending suspicion', () => {
+  const rows = run({ ...baseFacts, fees: [] });
+  const row = byId(rows, 'R05');
+  assert.equal(row.status, 'insufficient_data');
+  assert.equal(row.pending_group, 'not_covered');
+  assert.match(row.reason, /未见平台或第三方收款线索/);
 });
 
 test('R02 uses only Python comparison.exceeds_tolerance and preserves unknown', () => {

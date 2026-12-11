@@ -94,7 +94,7 @@ export default function Report({
       <div className="flex flex-col gap-6">
         <VerdictCard report={report} />
         <FeeTable report={report} />
-        <RuleList report={report} />
+        <RuleList report={report} onReset={onReset} />
         <LenderCheck report={report} busy={busy} onSearch={onSearch} onReadOfficial={onReadOfficial} />
         <Glossary />
         <CorrectionsNotice report={report} />

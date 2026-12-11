@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gradeRule, rulePresentation, summarizeRules } from '../shared/rule-policy.ts';
+import { gradeRule, pendingGroupOf, ruleListGroups, rulePresentation, summarizeRules } from '../shared/rule-policy.ts';
 
 test('rule presentation consistently maps each nature and status to its risk tone', () => {
   const cases = [
@@ -62,4 +62,24 @@ test('unknown and advisory results alone do not raise the conclusion risk level'
   assert.equal(summary.counts.confirmed_issues, 0);
   assert.equal(summary.counts.pending_checks, 1);
   assert.equal(summary.counts.advisory_hints, 1);
+});
+
+test('rule list merges missing-document checks and folds uncovered ones', () => {
+  const rules = [
+    { rule_id: 'R01', status: 'insufficient_data' as const, pending_group: 'missing_disclosure_doc' },
+    { rule_id: 'R02', status: 'insufficient_data' as const, pending_group: 'substantive' },
+    { rule_id: 'R05', status: 'insufficient_data' as const, pending_group: 'not_covered' },
+    { rule_id: 'R07', status: 'triggered' as const },
+    { rule_id: 'R09', status: 'not_applicable' as const },
+    // 旧报告没有 pending_group：按实质待核处理，保持原有展示。
+    { rule_id: 'R10', status: 'insufficient_data' as const },
+  ];
+  const groups = ruleListGroups(rules);
+  assert.deepEqual(groups.active.map((rule) => rule.rule_id), ['R02', 'R07', 'R10']);
+  assert.deepEqual(groups.substantive.map((rule) => rule.rule_id), ['R02', 'R10']);
+  assert.deepEqual(groups.missingDocument.map((rule) => rule.rule_id), ['R01']);
+  assert.deepEqual(groups.notCovered.map((rule) => rule.rule_id), ['R05']);
+  assert.deepEqual(groups.folded.map((rule) => rule.rule_id), ['R05', 'R09']);
+  assert.equal(pendingGroupOf(rules[4]!), 'substantive');
+  assert.equal(pendingGroupOf(rules[2]!), 'not_covered');
 });

@@ -95,7 +95,7 @@ export default function Confirm({ current, parsed, busy, stage, onConfirm, onRes
     setFocused(item);
     document.getElementById('source-card')?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
-  return <section className="animate-rise"><h1 className="font-serif text-display font-bold">{manual ? '填写这笔借款的信息' : '确认读取结果'}</h1><p className="mt-3 text-ink-soft">{manual ? '没有上传材料，按合同或明示表把实际到账、每期还款和另收费用填好。未知信息可以保留，报告会说明限制。' : '先对照原文，再确认实际到账、每期还款和另收费用。未知信息可以保留，报告会说明限制。'}</p>
+  return <section className="animate-rise pb-24"><h1 className="font-serif text-display font-bold">{manual ? '填写这笔借款的信息' : '确认读取结果'}</h1><p className="mt-3 text-ink-soft">{manual ? '没有上传材料，按合同或明示表把实际到账、每期还款和另收费用填好。未知信息可以保留，报告会说明限制。' : '先对照原文，再确认实际到账、每期还款和另收费用。未知信息可以保留，报告会说明限制。'}</p>
     {current.conflicts.length > 0 && <Card inset tone="amber" className="mt-4"><h2 className="text-sm font-medium">材料中的冲突</h2>{current.conflicts.map((conflict, index) => <p key={index} className="mt-2 text-sm">{conflict.description}</p>)}</Card>}
     <fieldset disabled={busy} className="mt-6 min-w-0">
       {manual ? <><p className="mb-4 text-sm text-mute">手工录入，没有材料原文可对照；按合同或明示表填下面几项即可。</p>

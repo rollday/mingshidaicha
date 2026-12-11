@@ -90,6 +90,12 @@ _RULE_STATUS = {
     "insufficient_data": "信息不足",
     "not_applicable": "不适用",
 }
+# 待核实项的成因分层，与前端 RuleList 使用同一套说法。
+_PENDING_GROUPS = {
+    "substantive": "实质待核",
+    "missing_disclosure_doc": "需补传明示表",
+    "not_covered": "本次材料未覆盖",
+}
 _SOURCE_CATEGORIES = {
     "license": "许可与持牌名单线索",
     "registry": "企业登记公开页面",
@@ -635,7 +641,9 @@ def _append_rules(story: list[Any], report: dict[str, Any], payload: dict[str, A
         status = _plain(presentation.get("label"), fallback=expected_status or "状态待确认", maximum=80)
         nature = _plain(presentation.get("natureLabel"), fallback=_RULE_NATURE.get(_plain(rule.get("nature"), fallback="", maximum=40), "核查项目"), maximum=80)
         title = _plain(rule.get("title"), maximum=500)
-        story.append(_paragraph(f"{status}；{nature}；{rule_id} {title}", styles["subsection"]))
+        group = _plain(rule.get("pending_group"), fallback="", maximum=40)
+        group_suffix = f"（{_PENDING_GROUPS[group]}）" if raw_status == "insufficient_data" and group in _PENDING_GROUPS else ""
+        story.append(_paragraph(f"{status}{group_suffix}；{nature}；{rule_id} {title}", styles["subsection"]))
         presentation_status = _plain(presentation.get("label"), fallback=expected_status or "状态待确认", maximum=80)
         compact_status = raw_status in {"not_triggered", "not_applicable"} and presentation_status == expected_status
         if compact_status:
