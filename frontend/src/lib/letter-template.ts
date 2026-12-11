@@ -83,13 +83,17 @@ export function buildLetter(
     ? ['致：国家金融监督管理总局（12378 金融消费者投诉维权热线）', `涉及机构：${lender}`]
     : [`致：${lender}`];
 
+  const excluded = calculation?.excluded_unspecified_fees ?? [];
+  const omitted = report.omitted_visual_pages ?? [];
+  const knownOnly = excluded.length > 0;
+
   const basics = [
     `合同本金：${decimal(loan.principal)} 元`,
     loan.term_periods !== null ? `期数：${loan.term_periods} 期` : '',
     loan.period_payment !== null ? `每期还款：${decimal(loan.period_payment)} 元` : '',
     calculation ? `还款计划合计：${decimal(calculation.summary.total_repayment)} 元` : '',
     calculation ? `另付费用合计：${decimal(calculation.summary.total_additional_fees)} 元` : '',
-    calculation ? `按材料重算的实际支付合计：${decimal(calculation.summary.total_payment)} 元` : '',
+    calculation ? `按材料重算的实际支付合计：${decimal(calculation.summary.total_payment)} 元${knownOnly ? '（仅含已知金额）' : ''}` : '',
   ].filter(Boolean);
 
   const comparison = calculation?.calculation.comparison;
@@ -97,15 +101,21 @@ export function buildLetter(
     ? [
         `合同或明示表标注的年化：${percent(comparison.quoted_apr)}`,
         comparison.computed_apr
-          ? `按材料重算的年化：${percent(comparison.computed_apr)}（${comparisonMethodLabel(comparison)}）`
+          ? `按材料重算的年化：${percent(comparison.computed_apr)}（${comparisonMethodLabel(comparison)}${knownOnly ? '，仅含已知金额' : ''}）`
           : '',
-        comparison.gap_pp ? `两者相差：${decimal(comparison.gap_pp, 2)} 个百分点` : '',
+        // 有未载明金额的费用时，重算只是成本下限，不能把差额写成已确认差异。
+        comparison.gap_pp && !knownOnly ? `两者相差：${decimal(comparison.gap_pp, 2)} 个百分点` : '',
+        knownOnly && comparison.computed_apr
+          ? `上述重算仅覆盖已知金额，属成本下限，暂不含未载明费用，是否与标注存在差异需补齐后再判。`
+          : '',
       ].filter(Boolean)
     : [];
 
-  const excluded = calculation?.excluded_unspecified_fees ?? [];
   const excludedNote = excluded.length
     ? [`当前重算年化未包含合同提及但未载明金额的费用（${excluded.map(fee => fee.name).join('、')}），真实综合成本只会更高，请一并补充说明。`]
+    : [];
+  const omittedNote = omitted.length
+    ? [`本次未核查的扫描页：${omitted.map(item => `第 ${item.document_index} 份材料第 ${item.omitted_pages.join('、')} 页`).join('；')}，请补传后由本人另行核对。`]
     : [];
 
   const asks = kind === 'verify'
@@ -139,6 +149,7 @@ export function buildLetter(
     '',
     `${section(rateLines.length ? 3 : 2)}、需要核实的问题`,
     ...(excludedNote.length ? excludedNote.map(line => `- ${line}`) : []),
+    ...(omittedNote.length ? omittedNote.map(line => `- ${line}`) : []),
     ...(confirmed
       ? issueList.map((item, index) => `${index + 1}. ${item.title}：${item.reason}${item.citation ? `（依据：${item.citation}）` : ''}`)
       : ['暂未发现明确差异，仅请对方书面确认上述口径。']),

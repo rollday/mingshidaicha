@@ -35,6 +35,27 @@ test('校验位或出生日期不成立的 18 位数字不冒充身份证号', (
   assert.match(wrongCheck.text, /\[已隐藏银行卡号\]/);
 });
 
+test('合同编号这类业务编号原样保留，手机号分组写法也要隐藏', () => {
+  // rollday 原句：纯数字合同编号不是银行卡号，同句里的真手机号仍然要隐藏。
+  const result = redactSensitive('合同编号：2026121100123456。手机号：138 0000 0000。');
+  assert.match(result.text, /合同编号：2026121100123456/);
+  assert.equal(result.counts.card, 0);
+  assert.equal(result.counts.phone, 1);
+  assert.match(result.text, /\[已隐藏手机号\]/);
+
+  for (const phone of ['138-0000-0000', '+86 138 0000 0000']) {
+    const grouped = redactSensitive(`联系电话 ${phone}。`);
+    assert.equal(grouped.counts.phone, 1, phone);
+    assert.doesNotMatch(grouped.text, /0000/, phone);
+  }
+
+  // 同一句里“合同编号 + 银行卡号”：前者放行、后者照旧隐藏。
+  const mixed = redactSensitive('合同编号：2026121100123456。银行卡号：6222021234567890。');
+  assert.match(mixed.text, /合同编号：2026121100123456/);
+  assert.equal(mixed.text.includes('6222021234567890'), false);
+  assert.equal(mixed.counts.card, 1);
+});
+
 test('一句话把隐藏了什么说清楚，没命中时不谎报', () => {
   assert.equal(describeRedaction({ id_card: 1, phone: 2, card: 0 }), '已隐藏 1 个身份证号、2 个手机号。');
   assert.equal(describeRedaction({ id_card: 0, phone: 0, card: 0 }), '这段文字里没找到身份证号、手机号或银行卡号。');

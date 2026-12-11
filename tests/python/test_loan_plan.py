@@ -348,9 +348,9 @@ class LoanPlanTests(unittest.TestCase):
         self.assertEqual(comparison["method_basis"], "assumed_simple")
         self.assertEqual(comparison["status"], "provisional")
 
-    def test_dated_bound_is_recomputed_once_xirr_is_known(self):
-        # 按天计息时 xirr 只能在拿到实际日期后补算；补算完必须重做下界判定，
-        # 否则口径未知的合同会退回“待确认”，漏掉本可确认的差异。
+    def test_dated_bound_needs_two_conventions_before_claiming_method_invariance(self):
+        # 按天计息且只算出 xirr：单一口径不能冒充“口径无关下界”，必须退回待确认，
+        # 但仍要如实记录本次到底算出了哪一种口径。
         case = facts(principal="10000", disbursed="10000", term_periods=1,
                      repay_method="schedule", period_payment=None, nominal_apr=None,
                      start_date="2025-01-01")
@@ -359,10 +359,29 @@ class LoanPlanTests(unittest.TestCase):
         calculation = calculate_loan(case)["calculation"]
         comparison = calculation["comparison"]
         self.assertIsNotNone(calculation["xirr_apr"])
-        self.assertEqual(comparison["method"], "xirr")
-        self.assertEqual(comparison["method_basis"], "method_invariant_bound")
-        self.assertEqual(comparison["computed_apr"], calculation["xirr_apr"])
-        self.assertTrue(comparison["exceeds_tolerance"])
+        self.assertEqual(comparison["evaluated_methods"], ["xirr"])
+        self.assertEqual(comparison["method_basis"], "unavailable")
+        self.assertEqual(comparison["unavailable_reason"], "unconfirmed_disclosed_method")
+        self.assertEqual(comparison["status"], "unavailable")
+        self.assertIsNone(comparison["computed_apr"])
+        self.assertIsNone(comparison["exceeds_tolerance"])
+
+    def test_rollday_180_day_contract_reports_only_xirr_and_waits_for_method(self):
+        # rollday 复现：到账 1000 元，180 天后一次还 1100 元，标注 20.28%、口径未知。
+        case = facts(principal="1000", disbursed="1000", term_periods=1,
+                     repay_method="schedule", period_payment=None, nominal_apr=None,
+                     start_date="2026-01-01")
+        case["repayments"] = [{"amount": "1100", "date": "2026-06-30"}]
+        case["disclosure"] = {"quoted_apr": "0.2028", "quoted_method": "unknown"}
+        calculation = calculate_loan(case)["calculation"]
+        comparison = calculation["comparison"]
+        self.assertTrue(calculation["xirr_apr"].startswith("0.2132"))
+        self.assertEqual(comparison["evaluated_methods"], ["xirr"])
+        self.assertEqual(comparison["method_basis"], "unavailable")
+        self.assertEqual(comparison["unavailable_reason"], "unconfirmed_disclosed_method")
+        self.assertEqual(comparison["status"], "unavailable")
+        self.assertIsNone(comparison["exceeds_tolerance"])
+        self.assertIsNone(comparison["computed_apr"])
 
     def test_nine_public_calculation_examples_keep_expected_core_rates(self):
         cases = [

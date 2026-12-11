@@ -160,6 +160,10 @@ test('a fee priced only in a separate agreement never red-flags an unchecked dis
   assert.equal(byId(rows, 'R04').status, 'insufficient_data');
   assert.equal(byId(rows, 'R04').pending_group, 'substantive');
   assert.match(byId(rows, 'R04').reason, /待核实/);
+  // 明示表在手上且未见缺项时，不能凭“另签协议”反推明示表缺项，只能实质待核。
+  assert.equal(byId(rows, 'R01').status, 'insufficient_data');
+  assert.equal(byId(rows, 'R01').pending_group, 'substantive');
+  assert.match(byId(rows, 'R01').reason, /另行签署的协议/);
 });
 
 test('a separately priced fee stays visible when the disclosure table itself was not supplied', () => {
@@ -181,7 +185,7 @@ test('a separately priced fee stays visible when the disclosure table itself was
   assert.equal(byId(rows, 'R03').status === 'triggered', false);
 });
 
-test('an on-file disclosure table without the separately priced fee standard is a real disclosure gap', () => {
+test('an on-file disclosure table only becomes a real gap when the missing item is confirmed', () => {
   const facts: CaseFacts = {
     ...baseFacts,
     fees: [{
@@ -190,12 +194,15 @@ test('an on-file disclosure table without the separately priced fee standard is 
       included_in_disclosed_cost: true, contingent: false, pricing_status: 'external_unspecified',
     }],
   };
-  const rows = run(facts);
-  // 明示表在手上，却把收费标准推给另签协议：属于披露不完整，可以判命中。
-  assert.equal(byId(rows, 'R01').status, 'triggered');
-  assert.match(byId(rows, 'R01').reason, /未载明该标准/);
+  // 明示表已在手、但“项目是否齐全”尚未确认为否：只能实质待核，不能判命中。
+  const pending = byId(run(facts), 'R01');
+  assert.equal(pending.status, 'insufficient_data');
+  assert.equal(pending.pending_group, 'substantive');
+  // 明确确认漏项（items_complete=false）后，才是可判定的披露缺项。
+  const confirmed = byId(run({ ...facts, disclosure: { ...facts.disclosure, items_complete: false } }), 'R01');
+  assert.equal(confirmed.status, 'triggered');
   // 已确认计入披露成本的增信费用不再算 R04 问题。
-  assert.equal(byId(rows, 'R04').status, 'not_triggered');
+  assert.equal(byId(run(facts), 'R04').status, 'not_triggered');
 });
 
 test('filling in the amount stops the "amount not stated" wording even if the flag lingers', () => {
@@ -232,6 +239,41 @@ test('R02 confirms an unknown-method gap only when the conservative bound still 
     quoted_apr: '0.12', computed_apr: '0.1268', gap_pp: '0.68', exceeds_tolerance: true,
   };
   assert.equal(byId(run(baseFacts, grey), 'R02').status, 'insufficient_data');
+});
+
+test('R02 never confirms a gap while an unpriced normal fee is still outside the cash flows', () => {
+  const calculation = loanResult(true);
+  calculation.calculation.comparison = {
+    method: 'simple', method_basis: 'method_invariant_bound', disclosed_method: 'unknown',
+    quoted_apr: '0.2253', computed_apr: '0.12', gap_pp: '10.53', exceeds_tolerance: true,
+    evaluated_methods: ['nominal', 'effective', 'simple'],
+  };
+  calculation.excluded_unspecified_fees = [{ id: 'guarantee', name: '委托担保费', payee: '某担保公司' }];
+  const row = byId(run(baseFacts, calculation), 'R02');
+  // 已知金额只是下限：即便重算值低于标注，也不能反过来判“一致”或“已确认差异”。
+  assert.equal(row.status, 'insufficient_data');
+  assert.equal(row.pending_group, 'substantive');
+  assert.match(row.reason, /未载明金额的正常费用（委托担保费）/);
+  assert.match(row.reason, /成本下限/);
+});
+
+test('R02 names only the conventions that were actually recomputed', () => {
+  const bound = loanResult(true);
+  bound.calculation.comparison = {
+    method: 'nominal', method_basis: 'method_invariant_bound', disclosed_method: 'unknown',
+    quoted_apr: '0.12', computed_apr: '0.2253', gap_pp: '10.53', exceeds_tolerance: true,
+    evaluated_methods: ['nominal', 'simple'],
+  };
+  assert.match(byId(run(baseFacts, bound), 'R02').reason, /已重算的名义年化、单利年化/);
+  const single = loanResult(null);
+  single.calculation.xirr_apr = '0.2132';
+  single.calculation.comparison = {
+    method: 'xirr', method_basis: 'unavailable', disclosed_method: 'unknown',
+    unavailable_reason: 'unconfirmed_disclosed_method',
+    quoted_apr: '0.2028', computed_apr: null, gap_pp: null, exceeds_tolerance: null,
+    evaluated_methods: ['xirr'],
+  };
+  assert.match(byId(run(baseFacts, single), 'R02').reason, /仅重算出按实际日期年化/);
 });
 
 test('R02 uses only Python comparison.exceeds_tolerance and preserves unknown', () => {

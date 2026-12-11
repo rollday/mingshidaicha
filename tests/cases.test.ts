@@ -4,7 +4,7 @@ import { config } from '../src/config.ts';
 import { commandSchema } from '../src/contracts.ts';
 import { caseFactsSchema } from '../src/domain.ts';
 import { CaseWorkflow, caseDifferences, remapFeeEvidence, batchVisualPages } from '../src/cases.ts';
-import { displayDecimal, generateReport, type ReportInput } from '../src/report.ts';
+import { displayDecimal, formatPageRanges, generateReport, omittedVisualPagesNotice, type ReportInput } from '../src/report.ts';
 import { CaseModel, locateQuote } from '../src/case-model.ts';
 import {LenderSearchService} from '../src/lender-search.ts';
 import {OfficialInfoService} from '../src/official-info.ts';
@@ -146,6 +146,33 @@ test('visual pages are transcribed in 4-page batches with a 12-page ceiling', ()
   assert.deepEqual(batchVisualPages([1, 2, 3, 4, 5, 6, 7, 8, 9]), [[1, 2, 3, 4], [5, 6, 7, 8], [9]]);
   // 单份材料最多转录 12 页，超出部分不再切批（保持 30 页 PDF 的解析成本不变）。
   assert.deepEqual(batchVisualPages(Array.from({ length: 20 }, (_, index) => index + 1)), [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]);
+});
+
+test('pages skipped by the 12-page visual ceiling land in the report limitations', async () => {
+  // 第 13 页起不再送入转写（batchVisualPages 已锁 12 页上限），但报告必须自证这几页没核。
+  assert.deepEqual(batchVisualPages(Array.from({ length: 13 }, (_, index) => index + 1)).flat(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  workflow.model.json = async (system, content) => modelWriting(system, content);
+  let review: any, report: any;
+  const emit = (type: string, data: any) => { if (type === 'case.review') review = data; if (type === 'report.result') report = data.report; };
+  const signal = new AbortController().signal;
+  await workflow.execute(commandSchema.parse({ type: 'case.start', request_id: 'a', manual_facts: facts() }) as any, signal, emit, () => undefined);
+  workflow.get(review.case_id).omitted_visual_pages = [{
+    document_id: 'doc-scan', document_index: 1, total_visual_pages: 13,
+    transcribed_pages: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], omitted_pages: [13],
+  }];
+  await workflow.execute(commandSchema.parse({ type: 'case.confirm', request_id: 'b', case_id: review.case_id, expected_revision: 0, facts: facts() }) as any, signal, emit, () => undefined);
+  assert.equal(report.conclusion.information_incomplete, true);
+  assert.deepEqual(report.omitted_visual_pages[0].omitted_pages, [13]);
+  assert(report.narrative.limitations.some((item: string) => item.includes('第 13 页未纳入抽取与核查')), report.narrative.limitations.join(' / '));
+});
+
+test('page ranges are collapsed for display', () => {
+  assert.equal(formatPageRanges([13]), '13');
+  assert.equal(formatPageRanges([13, 14, 15, 17]), '13–15、17');
+  assert.equal(formatPageRanges([3, 1, 2, 9]), '1–3、9');
+  assert.deepEqual(omittedVisualPagesNotice([{ document_id: 'd', document_index: 2, total_visual_pages: 15, transcribed_pages: [1], omitted_pages: [14, 15] }]),
+    ['第 2 份扫描材料共 15 页需图像识别，本次仅识别前 1 页，第 14–15 页未纳入抽取与核查；请补传剩余页面或拆分后复核。']);
 });
 
 test('contract keeps a total ceiling while per-type limits stay with the server', () => {

@@ -185,6 +185,9 @@ def build_comparison(quoted_raw: Any, tolerance_raw: Any, candidates: dict[str, 
     quoted = _decimal(quoted_raw, "quoted_apr") if quoted_raw is not None else None
     tolerance = _decimal(tolerance_raw, "comparison_tolerance_pp", nonnegative=True)
     method = "simple" if disclosed_method == "unknown" else disclosed_method
+    # 本次实际算出来的口径，展示与判定只说这些，不写成“四种口径都算了”。
+    evaluated_methods = [key for key in ("nominal", "effective", "simple", "xirr")
+                         if candidates.get(key) is not None]
     if disclosed_method == "unknown":
         # 口径未知时先做“口径无关下界”：只要最保守的一端仍与标注超出容差，
         # 差异结论就不依赖口径选择；取离标注最近的一端，绝不夸大差额。
@@ -192,7 +195,9 @@ def build_comparison(quoted_raw: Any, tolerance_raw: Any, candidates: dict[str, 
         invariant = [(key, Decimal(value)) for key in ("nominal", "effective", "simple", "xirr")
                      if (value := candidates.get(key)) is not None]
         bound: tuple[str, Decimal] | None = None
-        if quoted is not None and invariant:
+        # 只有真的算出至少两种口径，[最保守, 最宽松] 区间才成立；单一口径（如只算出 xirr）
+        # 不能冒充“口径无关”，否则会把唯一数值说成无论哪种口径都超出容差。
+        if quoted is not None and len(invariant) >= 2:
             lowest = min(value for _, value in invariant)
             highest = max(value for _, value in invariant)
             margin = tolerance + Decimal("1e-38")
@@ -228,6 +233,7 @@ def build_comparison(quoted_raw: Any, tolerance_raw: Any, candidates: dict[str, 
         "gap_pp": _fmt(gap) if gap is not None else None,
         # Account only for solver convergence uncertainty, not display rounding.
         "exceeds_tolerance": abs(gap) > tolerance + Decimal("1e-38") if gap is not None else None,
+        "evaluated_methods": evaluated_methods,
     }
     if disclosed_method == "unknown":
         if method_basis == "assumed_simple":

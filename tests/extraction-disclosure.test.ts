@@ -24,6 +24,24 @@ test('source-backed disclosure keeps the APR, confirms its method when stated an
 import { config } from '../src/config.ts';
 import { samples } from '../src/samples.ts';
 
+test('two aggregate APRs on one line conflict instead of keeping only the first', async () => {
+  // rollday 原句：同一行并排写了两个不同口径的年化，不能只认第一个。
+  for (const text of [
+    '个人贷款综合融资成本明示表\n年化综合融资成本（单利）12%；年化综合融资成本（复利）18%',
+    '个人贷款综合融资成本明示表\n年化综合融资成本（单利）12%，年化综合融资成本（复利）18%',
+  ]) {
+    const model = new CaseModel(config);
+    model.json = async () => ({
+      facts: caseFactsSchema.parse({ disclosure: { quoted_apr: '0.12', quoted_method: 'simple' } }),
+      evidence: [], questions: [], conflicts: [],
+    });
+    const result = await model.extract([{ id: 'd', role: 'disclosure', pages: [{ page: 1, text }] }], undefined, new AbortController().signal, () => {});
+    assert.equal(result.facts.disclosure.quoted_apr, null, text);
+    assert.equal(result.facts.disclosure.quoted_method, 'unknown', text);
+    assert(result.questions.some(question => question.field === 'disclosure.quoted_apr'), text);
+  }
+});
+
 test('extraction does not turn unproven missing disclosure into confirmed defects', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
   model.json = async () => ({

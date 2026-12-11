@@ -273,6 +273,24 @@ class ReportPdfTests(unittest.TestCase):
         self.assertIn("未载明（见关联协议）", whole)
         self.assertIn("未计入，真实成本更高", whole)
 
+    def test_omitted_visual_pages_are_noted_on_the_first_page_and_in_the_appendix(self):
+        payload = sample_payload()
+        report = payload["report"]
+        report["omitted_visual_pages"] = [{
+            "document_id": "doc-scan", "document_index": 1, "total_visual_pages": 13,
+            "transcribed_pages": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "omitted_pages": [13],
+        }]
+        report["narrative"]["limitations"] = [
+            "第 1 份扫描材料共 13 页需图像识别，本次仅识别前 12 页，第 13 页未纳入抽取与核查；请补传剩余页面或拆分后复核。",
+        ]
+        document = fitz.open(stream=create_report_pdf(payload), filetype="pdf")
+        first_page = document[0].get_text()
+        whole = "\n".join(page.get_text() for page in document)
+        document.close()
+        self.assertIn("第 13 页", first_page)
+        self.assertIn("完整说明见附录局限", first_page)
+        self.assertIn("第 13 页未纳入抽取与核查", whole.replace("\n", ""))
+
     def test_pending_counts_follow_substantive_group_and_list_suffixes(self):
         payload = sample_payload()
         report = payload["report"]

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { commandSchema } from './contracts.ts';
-import { caseFactsSchema, type CaseExtraction, type CaseFacts, type Evidence, type LoanResult, type RuleResult, type SourceMaterial } from './domain.ts';
+import { caseFactsSchema, type CaseExtraction, type CaseFacts, type Evidence, type LoanResult, type OmittedVisualPages, type RuleResult, type SourceMaterial } from './domain.ts';
 import { inferFeePrefills, type FeePrefill } from '../shared/fee-prefill.ts';
 import { normalizeCaseFacts } from './facts.ts';
 import type { Config } from './config.ts';
@@ -38,6 +38,8 @@ type CaseRecord = {
   manual_fee_ids: Set<string>;
   history: { revision: number; confirmed_at: string; changes: Correction[] }[];
   report: AuditReport | null;
+  /** 超出图像识别上限、本次没有核到的扫描页：换版本重算时必须原样带进报告。 */
+  omitted_visual_pages: OmittedVisualPages[];
   lender_search: LenderSearchResult | null;
   activities:Activity[];
   checked:{case_id:string;revision:number;calculation:LoanResult|null;rules:RuleResult[]}|null;
@@ -130,6 +132,7 @@ export class CaseWorkflow {
       const materials: SourceMaterial[] = [];
       const seen = new Set<string>();
       const prepared = new Map<string, { pages: { page: number; text: string }[]; vision: boolean }>();
+      const omittedVisual: OmittedVisualPages[] = [];
       const pendingImages: { id: string; path: string }[] = [];
       for (const [documentIndex,item] of command.documents.entries()) {
         if (seen.has(item.document_id)) throw new AppError('DUPLICATE_DOCUMENT', '同一材料不能重复提交。');
@@ -146,6 +149,12 @@ export class CaseWorkflow {
           emit('document.parsed', { document_id: item.document_id, ...parsed });
           log('parse_pdf','completed',`PDF 原文读取完成，共 ${pages.length} 页`,{document_id:item.document_id});
           if (visualPages.length > VISUAL_PAGE_LIMIT) {
+            omittedVisual.push({
+              document_id: item.document_id, document_index: documentIndex + 1,
+              total_visual_pages: visualPages.length,
+              transcribed_pages: visualPages.slice(0, VISUAL_PAGE_LIMIT),
+              omitted_pages: visualPages.slice(VISUAL_PAGE_LIMIT),
+            });
             log('read_images', 'warning', `这份扫描件有 ${visualPages.length} 页需要识别，本次只转录前 ${VISUAL_PAGE_LIMIT} 页，其余请补传或有空时分开核查。`, { document_id: item.document_id });
           }
         } else {
@@ -226,7 +235,7 @@ export class CaseWorkflow {
       if (command.context?.purpose && command.context.purpose !== 'unknown') extraction.facts.borrower.purpose = command.context.purpose;
       extraction.facts = normalizeCaseFacts(extraction.facts);
       checkpoint();
-      const record: CaseRecord = { id: randomUUID(), revision: 0, status: 'review', original: structuredClone(extraction.facts), facts: structuredClone(extraction.facts), extraction, materials, prefill_history: structuredClone(extraction.fee_prefills ?? []), manual_fee_ids: new Set(), history: [], report: null, lender_search: null,activities:pending,checked:null };
+      const record: CaseRecord = { id: randomUUID(), revision: 0, status: 'review', original: structuredClone(extraction.facts), facts: structuredClone(extraction.facts), extraction, materials, prefill_history: structuredClone(extraction.fee_prefills ?? []), manual_fee_ids: new Set(), history: [], report: null, omitted_visual_pages: omittedVisual, lender_search: null,activities:pending,checked:null };
       activeRecord=record;
       log('review','completed',`已整理 ${extraction.evidence.length} 段原文依据、${extraction.questions.length} 项待确认信息，请先核对再计算`,{evidence_ids:extraction.evidence.slice(0,3).map(e=>e.id)},'analysis');
       this.records.set(record.id, record);
@@ -308,6 +317,7 @@ export class CaseWorkflow {
       facts: record.facts, calculation, calculation_error: calculationError,
       rules, evidence: reportEvidence, corrections: caseDifferences(record.original, record.facts),
       fee_prefills: record.prefill_history,
+      omitted_visual_pages: record.omitted_visual_pages,
     }, signal, progress('write_report'),draft=>{
       emit('report.draft',draft);
       if(draft.status==='validating')log('validate_report','started',`第 ${draft.attempt} 次草稿已接收，正在校验金额占位符与规则引用`);

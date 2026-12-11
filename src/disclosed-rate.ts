@@ -54,7 +54,10 @@ function monthlyPair(annual: string, monthly: string): boolean {
   return 2n * (difference < 0n ? -difference : difference) <= a.unit + 12n * m.unit;
 }
 
-function parseRate(quote: string, patterns: RegExp[]): Rate | null {
+/** 剩余文本里还有没有“综合融资成本/年化”这类标签，决定要不要继续找第二个年化。 */
+const nextRateHint = /综合(?:融资|资金)?成本|年化|总成本|APR/i;
+
+function parseMatch(quote: string, patterns: RegExp[]): { rate: Rate; trailing: string } | null {
   const clean = quote.normalize('NFKC').replace(/[*【】\[\]]/g, '').replace(/\s+/g, ' ').trim();
   const match = patterns.map(pattern => clean.match(pattern)).find(Boolean);
   if (!match) return null;
@@ -68,10 +71,33 @@ function parseRate(quote: string, patterns: RegExp[]): Rate | null {
   const digits = BigInt(whole! + fraction).toString().padStart(decimals + 1, '0');
   const tail = digits.slice(-decimals).replace(/0+$/, '');
   return {
-    value: digits.slice(0, -decimals) + (tail ? '.' + tail : ''),
-    method: stated === 'unknown' && monthly && monthlyPair(percent, monthly) ? 'nominal' : stated,
-    quote,
+    rate: {
+      value: digits.slice(0, -decimals) + (tail ? '.' + tail : ''),
+      method: stated === 'unknown' && monthly && monthlyPair(percent, monthly) ? 'nominal' : stated,
+      quote,
+    },
+    trailing,
   };
+}
+
+function parseRate(quote: string, patterns: RegExp[]): Rate | null {
+  return parseMatch(quote, patterns)?.rate ?? null;
+}
+
+/** 同一分句里可能并排写多个综合年化（“⋯12%，⋯18%”），必须全部收集后再判冲突。 */
+function parseAllRates(quote: string, patterns: RegExp[]): Rate[] {
+  const rates: Rate[] = [];
+  let segment = quote;
+  for (let guard = 0; guard < 8 && segment.trim(); guard += 1) {
+    const parsed = parseMatch(segment, patterns);
+    if (!parsed) break;
+    rates.push(parsed.rate);
+    const rest = parsed.trailing;
+    // 没有前进或后面不再出现年化标签就停，避免把“12%，另有服务费”读成两个年化。
+    if (!rest.trim() || rest.length >= segment.length || !nextRateHint.test(rest)) break;
+    segment = rest;
+  }
+  return rates;
 }
 
 // PDF tables split a label and its value across lines. Join a standalone rate
@@ -119,8 +145,10 @@ export function groundDisclosedRate(extraction: CaseExtraction, materials: Sourc
     for (const page of material.pages) {
       for (const line of rateLines(page.text)) {
         for (const clause of clauses(line.text)) {
-          const total = parseRate(clause, [annualTotalBefore, annualTotalParen, englishTotal]);
-          if (total) { totals.push({ ...total, material, page: page.page }); break; }
+          // 同一分句里可能并排多个年化，全部收集后交给 values.size 统一判冲突。
+          for (const total of parseAllRates(clause, [annualTotalBefore, annualTotalParen, englishTotal])) {
+            totals.push({ ...total, material, page: page.page });
+          }
         }
       }
       if (potentialNormalFees || !tableTitle.test(page.text)) continue;
@@ -140,8 +168,9 @@ export function groundDisclosedRate(extraction: CaseExtraction, materials: Sourc
     const material = materials.find(source => source.id === item.document_id);
     if (!material || item.page === null) continue;
     for (const clause of clauses(item.quote)) {
-      const rate = parseRate(clause, [annualTotalBefore, annualTotalParen, englishTotal]);
-      if (rate) { totals.push({ ...rate, material, page: item.page }); break; }
+      for (const rate of parseAllRates(clause, [annualTotalBefore, annualTotalParen, englishTotal])) {
+        totals.push({ ...rate, material, page: item.page });
+      }
     }
   }
   const candidates = totals.length ? totals : interestOnly;

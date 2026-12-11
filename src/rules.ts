@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { CaseFacts, Evidence, LoanResult, RuleResult } from './domain.ts';
 import {defaultRuleLevel,gradeRule,type RuleNature} from '../shared/rule-policy.ts';
-import { comparisonStatus, unavailableComparisonLabels, unsupportedDisclosureHint } from '../shared/apr-comparison.ts';
+import { comparisonStatus, evaluatedMethodNames, unavailableComparisonLabels, unsupportedDisclosureHint } from '../shared/apr-comparison.ts';
 
 type Citation = NonNullable<RuleResult['citation']>;
 type RuleDefinition = {
@@ -119,19 +119,19 @@ export function evaluateRules(
     && fee.pricing_status === 'external_unspecified' && fee.amount === null);
   const externalNames = externalUnspecified.slice(0, 3).map(fee => fee.name).join('、');
 
+  // R01 的红色命中只能是“有证据确认明示表缺失或漏项”。明示表已提供且未见缺项时，
+  // 仅存在另签协议的未载明费用只能转实质待核，不能凭收费方式反推明示表缺项。
   push('R01', facts.disclosure.present === false || facts.disclosure.items_complete === false
     ? 'triggered'
     : externalUnspecified.length
-      ? facts.disclosure.present === true ? 'triggered' : 'insufficient_data'
+      ? 'insufficient_data'
       : facts.disclosure.present === true && facts.disclosure.items_complete === true
         ? 'not_triggered'
         : 'insufficient_data',
   facts.disclosure.present === false || facts.disclosure.items_complete === false
     ? '现有事实明确显示综合融资成本明示表缺失或项目不完整。'
     : externalUnspecified.length
-      ? facts.disclosure.present === true
-        ? `明示表虽已提供，但 ${externalUnspecified.length} 项已约定收费（${externalNames}）的收费标准只指向另行签署的协议，明示表未载明该标准。`
-        : `现有材料中有 ${externalUnspecified.length} 项已约定收费（${externalNames}）只指向另行签署的协议、未载明标准；明示表是否已列明该收费标准待核实。`
+      ? `现有材料中有 ${externalUnspecified.length} 项已约定收费（${externalNames}）只指向另行签署的协议、本次未载明收费标准；需结合《综合融资成本明示表》核实是否已列明该项标准。`
       : facts.disclosure.present === true && facts.disclosure.items_complete === true
         ? '现有事实标记明示表存在且项目完整；本规则未发现明确缺项。'
         : '明示表是否存在或项目是否完整未知，不能据此视为合规。',
@@ -143,26 +143,41 @@ export function evaluateRules(
   const assumed = status === 'provisional';
   const invariantBound = comparison?.method_basis === 'method_invariant_bound';
   const exceeds = status === 'complete' ? comparison?.exceeds_tolerance : null;
-  push('R02', exceeds === true ? 'triggered' : exceeds === false ? 'not_triggered' : 'insufficient_data',
-    invariantBound && exceeds === true
-      ? '即使按所有常见年化口径中的最保守一端重算，结果仍与表内标注相差超过项目容差（原披露口径仍建议核实）。'
-      : assumed && comparison?.exceeds_tolerance === true
-      ? '按单利推定的重算差额超过项目容差；原披露口径未确认，须核实后才能判断是否真正存在差异。'
-      : assumed && comparison?.exceeds_tolerance === false
-        ? '按单利推定的重算差额未超过项目容差；原披露口径仍需确认。'
-      : exceeds === true
-    ? '同口径自算值与标注值的差异超过本项目设置的容差；该阈值不是违法认定标准。'
-      : exceeds === false
-        ? '同口径重算值与披露值的差异未超过本项目设置的容差。'
-        : (() => {
-          const hint = comparison && resultValue ? unsupportedDisclosureHint({ ...comparison,
-            nominal_apr: resultValue.calculation.nominal_apr, effective_apr: resultValue.calculation.effective_apr,
-            xirr_apr: resultValue.calculation.xirr_apr }) : null;
-          if (hint) return hint;
-          return comparison?.unavailable_reason ? unavailableComparisonLabels[comparison.unavailable_reason] + '，暂不能判断差异。'
-            : '缺少完整的同口径比较结果，暂不能判断差异。';
-        })(),
-    '核实实际到账和还款安排，并明确明示表采用的年化口径。', disclosureFields, 'substantive');
+  // 有未载明金额的正常费用时，重算只覆盖已知现金流：既不能说“一致”，也不能说“已确认差异”。
+  const excludedUnspecifiedNames = (resultValue?.excluded_unspecified_fees?.length
+    ? resultValue.excluded_unspecified_fees.map(fee => fee.name)
+    : externalUnspecified.map(fee => fee.name)).filter(Boolean).slice(0, 3);
+  const hasExcludedUnspecified = (resultValue?.excluded_unspecified_fees?.length ?? 0) > 0 || externalUnspecified.length > 0;
+  const evaluatedNames = evaluatedMethodNames(comparison, resultValue?.calculation).join('、');
+  if (hasExcludedUnspecified) {
+    push('R02', 'insufficient_data',
+      `合同另有未载明金额的正常费用（${excludedUnspecifiedNames.join('、')}）未纳入重算，当前结果仅反映已知现金流的成本下限；年化是否存在差异需补齐该费用标准后再判定。`,
+      '索取另行签署的收费协议，补齐收费标准与收取方式后重新核对年化。', disclosureFields, 'substantive');
+  } else {
+    push('R02', exceeds === true ? 'triggered' : exceeds === false ? 'not_triggered' : 'insufficient_data',
+      invariantBound && exceeds === true
+        ? `在已重算的${evaluatedNames || '多个'}口径中，即使按最保守一端仍与标注相差超过项目容差（原披露口径仍建议核实）。`
+        : assumed && comparison?.exceeds_tolerance === true
+          ? '按单利推定的重算差额超过项目容差；原披露口径未确认，须核实后才能判断是否真正存在差异。'
+          : assumed && comparison?.exceeds_tolerance === false
+            ? '按单利推定的重算差额未超过项目容差；原披露口径仍需确认。'
+            : exceeds === true
+              ? '同口径自算值与标注值的差异超过本项目设置的容差；该阈值不是违法认定标准。'
+              : exceeds === false
+                ? '同口径重算值与披露值的差异未超过本项目设置的容差。'
+                : (() => {
+                  const hint = comparison && resultValue ? unsupportedDisclosureHint({ ...comparison,
+                    nominal_apr: resultValue.calculation.nominal_apr, effective_apr: resultValue.calculation.effective_apr,
+                    xirr_apr: resultValue.calculation.xirr_apr }) : null;
+                  if (hint) return hint;
+                  if (comparison?.unavailable_reason === 'unconfirmed_disclosed_method' && evaluatedNames) {
+                    return `本次仅重算出${evaluatedNames}，披露口径待确认，暂不能判断差异。`;
+                  }
+                  return comparison?.unavailable_reason ? unavailableComparisonLabels[comparison.unavailable_reason] + '，暂不能判断差异。'
+                    : '缺少完整的同口径比较结果，暂不能判断差异。';
+                })(),
+      '核实实际到账和还款安排，并明确明示表采用的年化口径。', disclosureFields, 'substantive');
+  }
 
   const normalFees = facts.fees.filter((fee) => fee.contingent === false);
   const undisclosedNormal = normalFees.filter((fee) => fee.in_disclosure === false);

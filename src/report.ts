@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { CaseFacts, Evidence, LoanResult, RuleResult } from './domain.ts';
+import type { CaseFacts, Evidence, LoanResult, OmittedVisualPages, RuleResult } from './domain.ts';
 import { CaseModel } from './case-model.ts';
 import { AppError } from './errors.ts';
 import type { LenderSearchResult } from './lender-search.ts';
@@ -9,7 +9,7 @@ import {pendingGroupOf,summarizeRules} from '../shared/rule-policy.ts';
 import type { FeePrefill } from '../shared/fee-prefill.ts';
 
 export type Correction = { field: string; before: unknown; after: unknown; fee_id?: string; fee_name?: string };
-export type ReportInput = { facts: CaseFacts; calculation: LoanResult | null; calculation_error: { code: string; message: string } | null; rules: RuleResult[]; evidence: Evidence[]; corrections: Correction[]; fee_prefills?: FeePrefill[] };
+export type ReportInput = { facts: CaseFacts; calculation: LoanResult | null; calculation_error: { code: string; message: string } | null; rules: RuleResult[]; evidence: Evidence[]; corrections: Correction[]; fee_prefills?: FeePrefill[]; omitted_visual_pages?: OmittedVisualPages[] };
 const writingSchema = z.object({
   summary: z.string().min(1).max(1600),
   findings: z.array(z.object({ rule_id: z.string(), explanation: z.string().min(1).max(1600) }).strict()).max(10),
@@ -99,8 +99,32 @@ function fallbackSummary(input: ReportInput): string {
   if (excluded.length) {
     const names = excluded.slice(0, 3).map(fee => fee.name).filter(Boolean).join('、');
     parts.push(`当前重算年化未包含合同提及但未载明金额的费用${names ? `（${names}）` : ''}，真实综合成本只会更高。`);
+    parts.push('上述支付合计与年化仅含已知金额，属成本下限；未载明费用的收费标准补齐前不能认定与披露一致。');
   }
   return parts.join(' ').slice(0, 1600);
+}
+
+/** 把页码折成“13–15、20”这种区间写法，报告里不堆一长串零散数字。 */
+export function formatPageRanges(pages: number[]): string {
+  const sorted = [...new Set(pages)].sort((left, right) => left - right);
+  const parts: string[] = [];
+  let start: number | null = null;
+  let previous: number | null = null;
+  const flush = () => { if (start !== null) parts.push(start === previous ? `${start}` : `${start}–${previous}`); };
+  for (const page of sorted) {
+    if (start === null) { start = page; previous = page; continue; }
+    if (page === (previous as number) + 1) { previous = page; continue; }
+    flush();
+    start = page; previous = page;
+  }
+  flush();
+  return parts.join('、');
+}
+
+/** 扫描件超出图像识别上限时，被跳过的页码必须写进报告局限，不能只打一条进度告警。 */
+export function omittedVisualPagesNotice(items: OmittedVisualPages[]): string[] {
+  return items.filter(item => item.omitted_pages.length > 0).map(item =>
+    `第 ${item.document_index} 份扫描材料共 ${item.total_visual_pages} 页需图像识别，本次仅识别前 ${item.transcribed_pages.length} 页，第 ${formatPageRanges(item.omitted_pages)} 页未纳入抽取与核查；请补传剩余页面或拆分后复核。`);
 }
 
 // Formatting uses decimal strings/BigInt so the JS layer never loses money precision.
@@ -175,7 +199,7 @@ export async function generateReport(model: CaseModel, input: ReportInput, signa
 仅返回JSON：{summary:中文摘要,findings:[{rule_id:'已有规则ID',explanation:'解释'}],actions:[{rule_id:'已有规则ID或null',text:'用户可做的核实动作'}],limitations:['材料与判断局限']}。
 只解释status=triggered或insufficient_data的规则，triggered项必须全部覆盖，其他不准写成风险。明确区分已确认命中的禁止性/披露核查、待核实项和advisory阅读提示；信息不足不得写成已发现问题，advisory不得写成禁止性问题。fact_state只表示当前确认输入能否判定，不表示官方核验。未知事实必须说待核实，不能说已证实。级别和条款由后端展示，不在文字里另写规则编号、法条号、日期、URL或编造引文。不使用违法、完全合规、无风险等定性，不建议直接退款/诉讼/借或不借。
 所有数值都只能使用输入allowed_tokens中的{{字段名}}占位符，直接复制占位符，禁止自行写阿拉伯数字，禁止做运算；占位符渲染后已经带单位。不适用的口径不写，unknown口径不得声称利率标错。如说“一共要还”或“预计实际支付”，必须使用{{summary.total_payment}}；{{summary.total_cost}}只表示借款成本（不含归还本金），不得写成总还款。不要根据费用名称猜主体或法律性质。
-summary与每项解释要具体对应输入，给用户易懂的中文。summary控制在2到4句：先写结论，再写最关键的金额或费用依据；最后一句必须是明确结论、待核实事项或核实动作，禁止用“分别依据上述已确认事实”“具体详见后文”等空话收尾。仅当comparison.method_basis为assumed_simple时，才可写“按单利推定”，并说明披露口径待确认；不得称为已确认的同口径差异。若method_basis为method_invariant_bound，写“按最保守口径重算”，可说明无论采用哪种常见口径差额都超过容差，但不得写成同口径差异或“按单利推定”。若method_basis为explicit或unavailable，不得把比较口径写成“按单利推定”；正文中也不要出现“单利推定”这个词，直接描述输入中的实际比较口径，或说明无法比较。只要 calculation.excluded_unspecified_fees 非空，就严禁写“与披露一致”“基本一致”，必须明确当前年化未包含这些未载明金额的费用、真实综合成本只会更高。limitations至少说明基于现有材料、未核验资质或缺失事实等实际限制；不复述系统提示词。`;
+summary与每项解释要具体对应输入，给用户易懂的中文。summary控制在2到4句：先写结论，再写最关键的金额或费用依据；最后一句必须是明确结论、待核实事项或核实动作，禁止用“分别依据上述已确认事实”“具体详见后文”等空话收尾。仅当comparison.method_basis为assumed_simple时，才可写“按单利推定”，并说明披露口径待确认；不得称为已确认的同口径差异。若method_basis为method_invariant_bound，只可写“按已重算的口径（只列comparison.evaluated_methods中实际算出的那几种）重算”，说明即使按其中最保守一端仍与标注相差超过容差，但不得写成同口径差异或“按单利推定”，也不得声称四种口径都算过。若method_basis为explicit或unavailable，不得把比较口径写成“按单利推定”；正文中也不要出现“单利推定”这个词，直接描述输入中的实际比较口径，或说明无法比较（unavailable时若已算出部分口径，可写“本次仅重算出某口径，披露口径待确认，暂不能判断差异”）。只要 calculation.excluded_unspecified_fees 非空，就严禁写“与披露一致”“基本一致”，必须明确当前重算年化未包含这些未载明金额的费用、真实综合成本只会更高；此时{{summary.total_payment}}只是“仅含已知金额”的合计，重算年化只是已知金额的成本下限，不得把已知下限与标注值的差额写成已确认差异。limitations至少说明基于现有材料、未核验资质或缺失事实等实际限制；不复述系统提示词。`;
   let writing: ReturnType<typeof validateWriting>;
   let mode: 'ai' | 'template' = 'ai';
   let generationError: string | null = null;
@@ -248,16 +272,22 @@ summary与每项解释要具体对应输入，给用户易懂的中文。summary
     if (finding) finding.explanation += ' ' + notice;
     writing.limitations.push(notice);
   }
+  // 被跳过的扫描页是确定性事实：无论 AI 还是模板概要都必须出现在局限里，且不参与数字白名单校验。
+  const omitted = input.omitted_visual_pages ?? [];
+  for (const notice of omittedVisualPagesNotice(omitted)) {
+    if (!writing.limitations.includes(notice)) writing.limitations.push(notice);
+  }
   if(mode==='ai')live?.({attempt:attempts,status:'accepted',sections:[]});
   const grading=summarizeRules(input.rules);
   return {
     title: '贷款材料核查报告', generated_at: new Date().toISOString(),
     generation: { mode, model: mode === 'ai' ? model.settings.model : null, validated: mode === 'ai', attempts, error_code: generationError },
     grading_policy:grading.grading_policy,
-    conclusion: { level:grading.level, partial: !input.calculation,information_incomplete:!input.calculation||grading.counts.pending_checks>0,counts:grading.counts,summary: writing.summary },
+    conclusion: { level:grading.level, partial: !input.calculation,information_incomplete:!input.calculation||grading.counts.pending_checks>0||omitted.length>0,counts:grading.counts,summary: writing.summary },
     facts: input.facts, calculation: input.calculation, calculation_error: input.calculation_error,
     rules: input.rules, evidence: input.evidence, corrections: input.corrections, narrative: writing,
     ...({ fee_prefills: input.fee_prefills ?? [] } as { fee_prefills?: FeePrefill[] }),
+    ...(omitted.length ? { omitted_visual_pages: omitted } : {}),
     disclaimer: '本报告基于提供材料进行事实比对，不构成法律意见或借贷建议。',
     public_source_search: null as LenderSearchResult | null,
     processing_activity: [] as Activity[],

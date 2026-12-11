@@ -57,6 +57,11 @@ export const caseExtractionSchema = z.object({
 // never accepted as model-authored evidence.
 export type CaseExtraction = z.infer<typeof caseExtractionSchema> & { fee_prefills?: FeePrefill[]; fee_suggestions?: FeeSuggestion[] };
 export type SourceMaterial = { id: string; role: 'disclosure' | 'contract' | 'schedule' | 'other'; pages: { page: number; text: string }[]; vision?: boolean };
+/** 扫描件页数超过图像识别上限时，被跳过的页码：报告必须自证“这几页没核”。 */
+export type OmittedVisualPages = {
+  document_id: string; document_index: number; total_visual_pages: number;
+  transcribed_pages: number[]; omitted_pages: number[];
+};
 export type RuleResult = ReturnType<typeof import('../shared/rule-policy.ts').gradeRule> & {
   rule_id: string; title: string; status: 'triggered' | 'not_triggered' | 'insufficient_data' | 'not_applicable';
   reason: string; action: string;
@@ -76,6 +81,8 @@ export type AprComparison = {
   computed_apr: string | null;
   gap_pp: string | null;
   exceeds_tolerance: boolean | null;
+  /** 本次实际算出来的年化口径键（nominal/effective/simple/xirr），用于只说“已重算的口径”。 */
+  evaluated_methods?: string[];
 };
 export type LoanResult = {
   input: unknown; calculation: { cashflows: unknown[]; nominal_apr: string | null; effective_apr: string | null; simple_apr: string | null; xirr_apr: string | null; comparison: AprComparison };

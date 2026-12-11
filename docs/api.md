@@ -104,7 +104,7 @@ PDF worker 可选 `stream_progress:true` 时按 NDJSON 发送 `{progress:{stage:
 
 ## 显示规则
 
-规则性质、必要条件和完整分级表见 [rules.md](rules.md)。本次策略为 `2026-10-29.v2`。每项规则新增 `nature`（`prohibited/disclosure/advisory`）、`default_level`、`fact_state`（`sufficient/insufficient/not_applicable`）、`risk_level` 和 `grading_policy`。`level` 依据性质与本次四态结果动态计算；`default_level` 不能当本次结论。为兼容既有字段，未命中/不适用的 `level` 为 blue，前端仍须按状态显示绿/中性。
+规则性质、必要条件和完整分级表见 [rules.md](rules.md)。本次策略为 `2026-12-11.v3`。每项规则新增 `nature`（`prohibited/disclosure/advisory`）、`default_level`、`fact_state`（`sufficient/insufficient/not_applicable`）、`risk_level` 和 `grading_policy`。`level` 依据性质与本次四态结果动态计算；`default_level` 不能当本次结论。为兼容既有字段，未命中/不适用的 `level` 为 blue，前端仍须按状态显示绿/中性。
 
 报告新增顶层 `grading_policy`、`conclusion.counts`（`confirmed_issues/pending_checks/advisory_hints/not_triggered/not_applicable`）与 `conclusion.information_incomplete`。总评颜色只汇总确定命中的禁止性/披露核查，信息不足和阅读提示单独计数；总评 blue 不表示已核验安全或合规。`partial` 仍只表示本次不能核算。实时预览与最终报告统一调用共享的 `rulePresentation`，不得将所有 triggered 都画红，也不得把所有 unknown 都画黄。
 

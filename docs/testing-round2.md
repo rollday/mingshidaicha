@@ -11,7 +11,7 @@
 | 应用鉴权 | 与 `docs/api.md` 一致。公网 HTTP 同时携带 `Authorization: Basic …` 和 `X-Session-Token: …`。WS 握手携带 Basic，建连后首条消息认证应用会话。 | 已核对文档、实现及网关配置 |
 | 批跑脚本 | 新增 `scripts/run_batch.mjs`，默认仅验证本地清单与输入文件；必须显式加 `--execute` 才发送请求。逐样本创建和删除会话，串行执行，记录抽取、核算与报告结果。 | 本地模拟链路验证通过；尚未公网验收 |
 | 被测版本 | 当前线上镜像 `mingshidaicha:1a09de7-20261109`，修订 `1a09de7070828b86cf53d120931a002682ba832f`。核对时本地代码基线为 `1a1cad7e8be831c661eda105294a0f4337e74a04`，二者不同。新增跑批工具随本说明一并交付，工具版本以对应 Git commit 和脚本 SHA-256 为准，与线上应用构建分别记录。 | 线上版本已识别；第二轮目标构建尚待冻结 |
-| 分级策略与金标准 | 线上与本地 `grading_policy` 均为 `2026-10-29.v2`。项目分级规范见 `docs/rules.md`、实现见 `shared/rule-policy.ts`。第二轮 `expected_values.csv` 和评分方独立评分细则尚未收到。 | 项目分级策略可提供；金标准缺失 |
+| 分级策略与金标准 | 线上与本地 `grading_policy` 均为 `2026-12-11.v3`。项目分级规范见 `docs/rules.md`、实现见 `shared/rule-policy.ts`。第二轮 `expected_values.csv` 和评分方独立评分细则尚未收到。 | 项目分级策略可提供；金标准缺失 |
 
 在独立环境要求、被测构建和第二轮金标准未确认前，不把当前站点标记为“第二轮可开跑”。若同意在共享实例测试，应由测试双方明确确认这一安排及测试时段。
 
@@ -58,7 +58,7 @@
   "version": 1,
   "base_url": "https://loancheck.rollday.site/",
   "target_revision": "1a09de7070828b86cf53d120931a002682ba832f",
-  "grading_policy": "2026-10-29.v2",
+  "grading_policy": "2026-12-11.v3",
   "mode": "extract",
   "samples": [
     {
@@ -124,7 +124,7 @@ node scripts/run_batch.mjs \
 
 ## grading_policy 与 expected_values.csv 的边界
 
-`grading_policy=2026-10-29.v2` 是产品规则的分级策略版本，不自动等于评分方计算准确率、召回率、误报率等指标的评分细则。资料包中的 `grading_policy.json` 是当前项目策略的机器可读快照；完整规则适用条件仍以 `rules.md` 和对应代码为准。
+`grading_policy=2026-12-11.v3` 是产品规则的分级策略版本，不自动等于评分方计算准确率、召回率、误报率等指标的评分细则。资料包中的 `grading_policy.json` 是当前项目策略的机器可读快照；完整规则适用条件仍以 `rules.md` 和对应代码为准。
 
 金额、利率保持十进制字符串；`0.12` 表示 12%，`gap_pp` 已是百分点，`null` 表示无法计算或比对，不能当成零。0.5 个百分点是项目 R02 的比较容差，不能直接挪作测试金标准的数值误差阈值。规则按 `triggered / not_triggered / insufficient_data / not_applicable` 四态评价，R08/R09 为提示项。
 

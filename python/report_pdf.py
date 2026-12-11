@@ -315,6 +315,31 @@ def _method(value: Any) -> str:
     return _METHODS.get(key, "口径待确认")
 
 
+def _evaluated_names(comparison: dict[str, Any]) -> list[str]:
+    """只列本次实际算出来的口径，不把“工具支持的全部口径”说成“都算过”。"""
+    keys = comparison.get("evaluated_methods")
+    if not isinstance(keys, list):
+        return []
+    return [_METHODS[key] for key in keys if isinstance(key, str) and key in _METHODS and key != "unknown"]
+
+
+def _page_ranges(pages: list[Any]) -> str:
+    numbers = sorted({int(page) for page in pages if isinstance(page, int)})
+    parts: list[str] = []
+    start = previous = None
+    for page in numbers:
+        if start is None:
+            start = previous = page
+        elif page == previous + 1:
+            previous = page
+        else:
+            parts.append(f"{start}" if start == previous else f"{start}–{previous}")
+            start = previous = page
+    if start is not None:
+        parts.append(f"{start}" if start == previous else f"{start}–{previous}")
+    return "、".join(parts)
+
+
 def _append_facts(story: list[Any], report: dict[str, Any], styles: dict[str, ParagraphStyle]) -> None:
     facts = report.get("facts") if isinstance(report.get("facts"), dict) else {}
     borrower = facts.get("borrower") if isinstance(facts.get("borrower"), dict) else {}
@@ -365,13 +390,17 @@ def _append_calculation(story: list[Any], report: dict[str, Any], styles: dict[s
         return
 
     summary = calculation.get("summary") if isinstance(calculation.get("summary"), dict) else {}
+    # 有未载明金额的费用时，总和与年化都只是“仅含已知金额”的下限。
+    excluded = calculation.get("excluded_unspecified_fees")
+    known_only = isinstance(excluded, list) and bool(excluded)
+    suffix = "（仅含已知金额）" if known_only else ""
     totals = [
         ["借款本金", _money(summary.get("principal"))],
         ["实际到账", _money(summary.get("disbursed"))],
         ["还款计划合计（另付费用单列）", _money(summary.get("total_repayment"))],
         ["另付费用合计", _money(summary.get("total_additional_fees"))],
-        ["预计实际支付", _money(summary.get("total_payment"))],
-        ["借款成本（不含归还本金）", _money(summary.get("total_cost"))],
+        ["预计实际支付" + suffix, _money(summary.get("total_payment"))],
+        ["借款成本（不含归还本金）" + suffix, _money(summary.get("total_cost"))],
     ]
     block.extend([
         Spacer(1, 7),
@@ -389,7 +418,13 @@ def _append_key_metrics(story: list[Any], report: dict[str, Any], styles: dict[s
     results = calculation.get("calculation") if isinstance(calculation.get("calculation"), dict) else {}
     comparison = results.get("comparison") if isinstance(results.get("comparison"), dict) else {}
     summary = calculation.get("summary") if isinstance(calculation.get("summary"), dict) else {}
+    excluded = calculation.get("excluded_unspecified_fees")
+    known_only = isinstance(excluded, list) and bool(excluded)
+    suffix = "（仅含已知金额）" if known_only else ""
+    evaluated = _evaluated_names(comparison)
     method = _plain(comparison.get("method_label"), fallback=_method(comparison.get("method")), maximum=100)
+    if comparison.get("method_basis") == "method_invariant_bound" and evaluated:
+        method = f"按已重算口径（{'／'.join(evaluated)}）中最保守一端"
     if comparison.get("method_basis") == "assumed_simple":
         method += "（按单利推定，披露口径待确认）"
     complete = (comparison.get("status") != "unavailable" and
@@ -423,23 +458,26 @@ def _append_key_metrics(story: list[Any], report: dict[str, Any], styles: dict[s
             "missing_disclosed_apr" if comparison.get("quoted_apr") is None else "unconfirmed_disclosed_method"
         )
         gap = "未完成同口径比较。" + reasons.get(reason, "缺少完整比较结果")
+        if reason == "unconfirmed_disclosed_method" and evaluated:
+            gap += f"。本次仅重算出{'、'.join(evaluated)}，披露口径待确认"
         if reason == "unsupported_cashflow_for_method" and comparison.get("quoted_apr") is not None:
             alternatives = [label for key, label in (("nominal_apr", "名义年化"), ("effective_apr", "复利年化"), ("xirr_apr", "按实际日期年化"))
                             if _number(results.get(key)) is not None]
             if alternatives:
                 gap += "。披露数值可能对应" + "、".join(alternatives) + "口径，请核对披露口径标注；这不是利率标错的认定。"
+    missing_note = "；当前重算仅含已知金额下限，需补齐未载明费用标准后再判差异" if known_only else ""
     rows = [
         ["明示年化", f"{_percent(comparison.get('quoted_apr'))}（{_method(comparison.get('disclosed_method'))}）"],
         ["按材料重算", f"{_percent(recomputed)}（{method}）" if recomputed is not None else "暂不可用"],
-        ["比较差额", gap],
+        ["比较差额", gap + missing_note],
         ["还款计划合计（另付费用单列）", _money(summary.get("total_repayment"))],
         ["另付费用合计", _money(summary.get("total_additional_fees"))],
-        ["预计实际支付", _money(summary.get("total_payment"))],
-        ["借款成本（不含还本）", _money(summary.get("total_cost"))],
+        ["预计实际支付" + suffix, _money(summary.get("total_payment"))],
+        ["借款成本（不含还本）" + suffix, _money(summary.get("total_cost"))],
     ]
     _section(story, "核心数字", styles)
     story.append(_data_table(["项目", "结果"], rows, [width * 0.36, width * 0.64], styles, repeat=False))
-    story.append(_paragraph("预计实际支付=还款计划合计+另付费用；借款成本再扣除实际到账，不包含归还本金。比较差额是本工具按已确认材料计算的提示信号。", styles["small"]))
+    story.append(_paragraph("预计实际支付=还款计划合计+另付费用；借款成本再扣除实际到账，不包含归还本金。比较差额是本工具按已确认材料计算的提示信号；标注“仅含已知金额”时只是成本下限，不代表已确认差异。", styles["small"]))
 
 
 def _append_other_rates(story: list[Any], report: dict[str, Any], styles: dict[str, ParagraphStyle], width: float) -> None:
@@ -1003,6 +1041,19 @@ def create_report_pdf(payload: Any) -> bytes:
             styles["callout"],
             maximum=1200,
         ))
+    omitted_pages = report.get("omitted_visual_pages")
+    if isinstance(omitted_pages, list) and omitted_pages:
+        noticed = []
+        for item in omitted_pages:
+            if not isinstance(item, dict) or not isinstance(item.get("omitted_pages"), list):
+                continue
+            noticed.append(f"第 {_plain(item.get('document_index'), maximum=10)} 份材料第 {_page_ranges(item['omitted_pages'])} 页")
+        if noticed:
+            story.append(_paragraph(
+                f"注意：{'；'.join(noticed)}未纳入本次抽取与核查，完整说明见附录局限。",
+                styles["small"],
+                maximum=800,
+            ))
 
     _append_key_metrics(story, report, styles, width)
     _append_actions(story, report, styles, title="先做什么", limit=5)

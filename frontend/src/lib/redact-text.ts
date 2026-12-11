@@ -7,9 +7,19 @@
 export type RedactCounts = { id_card: number; phone: number; card: number };
 
 const ID_CARD = /(?<![0-9A-Za-z.])(\d{17}[\dXx])(?![0-9A-Za-z.])/g;
-const PHONE = /(?<![0-9A-Za-z.])((?:\+?86[-\s]?)?1[3-9]\d{9})(?![0-9A-Za-z.])/g;
+// 手机号：连写或 3-4-4 分组（138 0000 0000 / 138-0000-0000），可带 +86 前缀，分隔符必须前后一致。
+const PHONE = /(?<![0-9A-Za-z.])((?:\+?86[ \t-]?)?(?:1[3-9]\d{9}|1[3-9]\d([ \t-])\d{4}\2\d{4}))(?![0-9A-Za-z.])/g;
 // 连续数字，或四位一组、中间用空格/横线的写法（6222 0212 3456 7890）。
 const CARD = /(?<![0-9A-Za-z.])((?:\d{16,19})|(?:\d{4}[ \t-]\d{4}[ \t-]\d{4}[ \t-]\d{4}(?:[ \t-]\d{1,3})?))(?![0-9A-Za-z.])/g;
+
+/** 合同号/订单号这类业务编号是纯数字很正常，不是银行卡号，不该被整段吃掉。 */
+const REFERENCE_TAIL = /(?:合同|协议|借款|贷款|借据|业务|申请|放款|订单|交易|流水|凭证|保单|担保|项目|案件)(?:编?号|单号)\s*[:：#]?\s*$/;
+
+function isNonCardReference(text: string, offset: number): boolean {
+  const line = text.slice(text.lastIndexOf('\n', offset - 1) + 1, offset);
+  const clause = line.split(/[。；;，,]/).pop() ?? '';
+  return REFERENCE_TAIL.test(clause.slice(-24));
+}
 
 /** 身份证第 18 位校验码 + 出生日期段，用来排除凑巧能过模 11 的纯数字串。 */
 function validIdCard(value: string): boolean {
@@ -26,23 +36,45 @@ function validIdCard(value: string): boolean {
   return checks[total % 11] === value[17]!.toUpperCase();
 }
 
+type Hit = { start: number; end: number; text: string; key: keyof RedactCounts };
+
+/** 在原文上枚举匹配：偏移都是原文坐标，替换后不会因占位符变长而错位。 */
+function scan(text: string, pattern: RegExp): RegExpExecArray[] {
+  const matcher = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
+  const hits: RegExpExecArray[] = [];
+  for (let match = matcher.exec(text); match; match = matcher.exec(text)) {
+    hits.push(match);
+    if (match[0].length === 0) matcher.lastIndex += 1;
+  }
+  return hits;
+}
+
 export function redactSensitive(text: string): { text: string; counts: RedactCounts } {
   const counts: RedactCounts = { id_card: 0, phone: 0, card: 0 };
-  let output = text.replace(ID_CARD, (match) => {
-    if (!validIdCard(match)) return match;
-    counts.id_card += 1;
-    return '[已隐藏身份证号]';
-  });
-  // 先处理长号码，再处理手机号；手机号 11 位不会被 16 位以上的规则吃掉。
-  output = output.replace(CARD, () => {
-    counts.card += 1;
-    return '[已隐藏银行卡号]';
-  });
-  output = output.replace(PHONE, () => {
-    counts.phone += 1;
-    return '[已隐藏手机号]';
-  });
-  return { text: output, counts };
+  const hits: (Hit & { order: number })[] = [];
+  // 18 位号码可能既像身份证又像卡号：先认合法身份证，落选的自然归到卡号里。
+  for (const match of scan(text, ID_CARD)) {
+    if (!validIdCard(match[0])) continue;
+    if (isNonCardReference(text, match.index)) continue;
+    hits.push({ start: match.index, end: match.index + match[0].length, text: '[已隐藏身份证号]', key: 'id_card', order: 0 });
+  }
+  for (const match of scan(text, CARD)) {
+    if (isNonCardReference(text, match.index)) continue;
+    hits.push({ start: match.index, end: match.index + match[0].length, text: '[已隐藏银行卡号]', key: 'card', order: 1 });
+  }
+  for (const match of scan(text, PHONE)) {
+    hits.push({ start: match.index, end: match.index + match[0].length, text: '[已隐藏手机号]', key: 'phone', order: 2 });
+  }
+  hits.sort((left, right) => left.start - right.start || left.order - right.order);
+  let output = '';
+  let cursor = 0;
+  for (const hit of hits) {
+    if (hit.start < cursor) continue; // 与已替换的更长号码重叠，保留更具体的那一个
+    output += text.slice(cursor, hit.start) + hit.text;
+    cursor = hit.end;
+    counts[hit.key] += 1;
+  }
+  return { text: output + text.slice(cursor), counts };
 }
 
 /** 给按钮回一句人话，什么都没有时不谎报“已隐藏”。 */
