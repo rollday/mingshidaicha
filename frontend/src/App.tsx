@@ -7,7 +7,7 @@ import { useCase } from './lib/use-case.ts';
 import { errorCopy } from './lib/error-copy.ts';
 import type { Mode } from './types/audit.ts';
 
-// 首屏只留上传页与试算滑块；确认页（连带 zod 校验库）、报告页、等待页按需加载，
+// 首屏只留上传页与试算滑块；确认页、报告页、等待页按需加载，
 // 不进 index.js，首页白屏那几秒不必下载用户可能根本走不到的代码。
 const Confirm = lazy(() => import('./pages/Confirm.tsx'));
 const Report = lazy(() => import('./pages/Report.tsx'));

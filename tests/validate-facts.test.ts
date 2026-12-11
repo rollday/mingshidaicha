@@ -63,6 +63,10 @@ test('类型与枚举：布尔必须是布尔、枚举值必须存在、日期�
   compare({ ...full, loan: { ...full.loan, start_date: '2026/09/01' } });
   compare({ ...full, repayments: [{ amount: 888 }] });
   compare({ ...full, repayments: [{ amount: '1', period: 0 }] });
+  // 服务端 repayments[].date 是 optional 而非 nullable：显式 null 必须拒收，前后端一致。
+  compare({ ...full, repayments: [{ amount: '100', date: null }] });
+  // 服务端 fees[].id 是 min(1).max(80)：空字符串必须拒收。
+  compare({ ...full, fees: [{ ...full.fees[0], id: '' }] });
 });
 
 test('数组上限与空值：费用最多 50 条、营销话术最多 30 条，null 视为未填写', () => {

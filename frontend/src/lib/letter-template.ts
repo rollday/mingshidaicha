@@ -34,9 +34,9 @@ export type FeeSaving = {
   fee_names: string[];
 };
 
-/** 费用对照测算的年化口径名，跟后端 returned method 对齐。 */
+/** 费用对照测算的年化口径名，跟后端 returned method 对齐；调用方还会拼一个“口径”后缀，故 unknown 退成“年化”。 */
 export function savingMethodLabel(method: string): string {
-  return APR_METHOD_NAMES[method] ?? '年化';
+  return method === 'unknown' ? '年化' : (APR_METHOD_NAMES[method] ?? '年化');
 }
 
 /**

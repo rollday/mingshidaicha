@@ -36,9 +36,10 @@ function strict(value: unknown, path: string[], keys: readonly string[]): Record
   return value;
 }
 
-function text(value: unknown, path: string[], max: number): string {
+function text(value: unknown, path: string[], max: number, min = 0): string {
   if (typeof value !== 'string') fail(path, '必须是文字');
   if ((value as string).length > max) fail(path, `不能超过 ${max} 个字`);
+  if ((value as string).length < min) fail(path, '不能为空');
   return value as string;
 }
 
@@ -78,11 +79,13 @@ function oneOf<T extends string>(value: unknown, path: string[], allowed: readon
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const nullableDate = (value: unknown, path: string[]): string | null => {
-  if (value === undefined || value === null) return null;
+/** 必填日期：服务端 repayments[].date 是 optional 而非 nullable，null 会被拒。 */
+function dateString(value: unknown, path: string[]): string {
   if (typeof value !== 'string' || !DATE.test(value)) fail(path, '日期必须是 YYYY-MM-DD');
   return value;
-};
+}
+const nullableDate = (value: unknown, path: string[]): string | null =>
+  value === undefined || value === null ? null : dateString(value, path);
 
 const LENDER_TYPES = ['bank', 'consumer_finance', 'microloan', 'platform', 'other', 'unknown'] as const;
 const REPAY_METHODS = ['equal_installment', 'equal_principal', 'interest_only', 'bullet', 'schedule', 'unknown'] as const;
@@ -143,7 +146,7 @@ function build(raw: Record<string, unknown>): CaseFacts {
     return {
       amount: decimalString(entry.amount, [...path, 'amount']),
       ...(entry.period === undefined ? {} : { period: int(entry.period, [...path, 'period'], 1, 12000) }),
-      ...(entry.date === undefined ? {} : { date: nullableDate(entry.date, [...path, 'date']) as string }),
+      ...(entry.date === undefined ? {} : { date: dateString(entry.date, [...path, 'date']) }),
     };
   });
 
@@ -155,7 +158,7 @@ function build(raw: Record<string, unknown>): CaseFacts {
       ? {}
       : { pricing_status: oneOf(entry.pricing_status, [...path, 'pricing_status'], PRICING_STATUS) };
     return {
-      id: text(entry.id, [...path, 'id'], 80),
+      id: text(entry.id, [...path, 'id'], 80, 1),
       name: text(entry.name, [...path, 'name'], 300),
       amount,
       timing: oneOf(entry.timing, [...path, 'timing'], FEE_TIMINGS, 'unknown'),
