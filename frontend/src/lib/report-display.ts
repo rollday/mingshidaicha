@@ -166,6 +166,7 @@ const valueLabels: Record<string, string> = {
   bank: '银行', consumer_finance: '消费金融公司', microloan: '小额贷款公司', platform: '平台', other: '其他',
   equal_installment: '等额本息', equal_principal: '等额本金', interest_only: '先息后本', bullet: '到期一次还本付息', schedule: '按还款计划',
   nominal: '名义年化', effective: '实际年化', simple: '单利', xirr: 'XIRR',
+  stated: '已写明', external_unspecified: '另行协议未载明',
   upfront: '放款时收取', per_period: '每期收取', at_maturity: '到期收取', specific_period: '指定期收取',
   borrower: '借款人', training_provider: '培训机构', third_party: '第三方', unknown: '待确认',
 };
@@ -174,6 +175,7 @@ const feeFieldLabels: Record<string, string> = {
   name: '名称', amount: '金额', timing: '发生时间', payee: '收取主体', payee_type: '收取主体类型',
   in_disclosure: '列在明示表', included_in_cashflows: '是否已含在到账或还款额中',
   included_in_disclosed_cost: '计入明示年化', contingent: '或有费用', period: '指定期次',
+  pricing_status: '金额是否载明',
 };
 
 const repaymentFieldLabels: Record<string, string> = {

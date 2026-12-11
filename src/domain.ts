@@ -28,6 +28,8 @@ export const caseFactsSchema = z.object({
     in_disclosure: z.boolean().nullable().default(null), included_in_cashflows: z.boolean().nullable().default(null),
     included_in_disclosed_cost: z.boolean().nullable().default(null),
     contingent: z.boolean().nullable().default(null),
+    /** 金额是否已写明；external_unspecified = 合同约定另行签署协议、本次材料未载明金额。 */
+    pricing_status: z.enum(['stated', 'external_unspecified', 'unknown']).optional(),
   }).strict()).max(50).default([]),
   disclosure: z.object({
     present: z.boolean().nullable().default(null), quoted_apr: nullableMoney,
@@ -65,7 +67,7 @@ export type RuleResult = ReturnType<typeof import('../shared/rule-policy.ts').gr
 };
 export type AprComparison = {
   method: string;
-  method_basis?: 'explicit' | 'assumed_simple' | 'unavailable';
+  method_basis?: 'explicit' | 'assumed_simple' | 'unavailable' | 'method_invariant_bound';
   disclosed_method?: string;
   method_label?: string;
   status?: 'complete' | 'provisional' | 'unavailable';
@@ -80,8 +82,10 @@ export type LoanResult = {
   summary: { principal: string; disbursed: string; total_repayment: string; total_additional_fees: string; total_payment: string; total_cost: string };
   fee_totals: { id: string; name: string; total: string; contingent: boolean }[];
   fee_ledger?: { fee_index: number; id: string; name: string;
-    category: 'deducted_from_disbursement' | 'included_in_repayment' | 'additional_payment' | 'contingent';
+    category: 'deducted_from_disbursement' | 'included_in_repayment' | 'additional_payment' | 'contingent' | 'excluded_unspecified';
     total: string; occurrences: { period: number; amount: string; date?: string }[] }[];
+  /** 已约定收费但本次材料未载明金额的费用：不参与现金流，真实成本只会更高。 */
+  excluded_unspecified_fees?: { id: string; name: string; payee: string | null }[];
   reconciliation?: { periods: { period: number; date?: string; repayment: string; included_fees: string; additional_fees: string; net_cashflow: string }[];
     total_repayment: string; total_additional_fees: string; total_payment: string; net_cashflow_total: string };
 };

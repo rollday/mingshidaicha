@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { AuditReport } from '../../types/audit.ts';
 import { comparisonStatus, unavailableComparisonLabels, unsupportedDisclosureHint } from '../../../../shared/apr-comparison.ts';
+import { ruleListGroups } from '../../../../shared/rule-policy.ts';
 import { decimal, methodNames, money, moneyPlain, percent } from '../../lib/format.ts';
 import {
   includedFeePhrase,
@@ -29,7 +30,12 @@ export function VerdictCard({ report }: { report: AuditReport }) {
   const gap = comparison?.gap_pp ?? null;
   const reason = comparison?.unavailable_reason ??
     (comparison?.quoted_apr == null ? 'missing_disclosed_apr' : comparison.method_basis === 'unavailable' ? 'unconfirmed_disclosed_method' : null);
-  const { confirmed_issues: confirmed, pending_checks: pending, advisory_hints: advisory } = report.conclusion.counts;
+  const { confirmed_issues: confirmed, advisory_hints: advisory } = report.conclusion.counts;
+  // 顶部只把“实质待核”当待核实；缺件与未覆盖单独说明，避免和疑点混在一起刷屏。
+  const ruleGroups = ruleListGroups(report.rules);
+  const pending = ruleGroups.substantive.length;
+  const missingDocCount = ruleGroups.missingDocument.length;
+  const notCoveredCount = ruleGroups.notCovered.length;
   const tone = levelTone[report.conclusion.level];
   const accent = tone === 'red' ? 'border-l-red' : tone === 'amber' ? 'border-l-amber' : 'border-l-blue';
   const loan = report.facts.loan;
@@ -41,6 +47,7 @@ export function VerdictCard({ report }: { report: AuditReport }) {
   const extra = undisclosedSeparateTotal(report.facts.fees, totals, loan.term_periods);
   const feeForLede = undisclosedSeparate.find((fee) => fee.timing === 'per_period' && fee.amount !== null) ?? undisclosedSeparate[0] ?? null;
   const includedForLede = undisclosedIncluded.find((fee) => fee.timing === 'per_period' && fee.amount !== null) ?? undisclosedIncluded[0] ?? null;
+  const excludedUnspecified = report.calculation?.excluded_unspecified_fees ?? [];
 
   let lede: ReactNode = null;
   if (canCompare) {
@@ -64,9 +71,26 @@ export function VerdictCard({ report }: { report: AuditReport }) {
           {confirmed > 0 ? <Tag tone="red">已确认 {confirmed} 个问题</Tag> : null}
           {pending > 0 ? <Tag tone="amber">待核实 {pending} 项</Tag> : null}
           {advisory > 0 ? <Tag tone="blue">阅读提示 {advisory} 条</Tag> : null}
-          {confirmed === 0 && pending === 0 ? <Tag tone="green">未发现需提示的问题</Tag> : null}
+          {confirmed === 0 && pending === 0 && missingDocCount === 0 ? <Tag tone="green">未发现需提示的问题</Tag> : null}
           {report.conclusion.partial ? <Tag tone="blue">计算未完成</Tag> : null}
         </div>
+
+        {missingDocCount > 0 || notCoveredCount > 0 ? (
+          <p className="text-xs leading-relaxed text-mute">
+            {missingDocCount > 0 ? `另有 ${missingDocCount} 项需补传《综合融资成本明示表》后再核` : ''}
+            {missingDocCount > 0 && notCoveredCount > 0 ? '；' : ''}
+            {notCoveredCount > 0 ? `${notCoveredCount} 项本次材料未覆盖` : ''}
+            {/* 没有显示“待核实 N 项”徽标时，不要说“不计入上面”。 */}
+            {pending > 0 ? '；这些不计入上面的待核实数量。' : '。'}
+          </p>
+        ) : null}
+
+        {excludedUnspecified.length ? (
+          <div role="note" className="rounded-md border border-amber-line bg-amber-bg/70 p-3 text-sm leading-relaxed text-ink">
+            <b>当前重算年化未包含合同提及但未载明金额的费用（{excludedUnspecified.map((fee) => fee.name).join('、')}）。</b>
+            真实综合成本大概率高于当前数值，签字前请务必索要关联收费协议补充核查。
+          </div>
+        ) : null}
 
         <h2 className="font-serif text-xl font-semibold leading-snug text-ink">
           {total !== null ? (
@@ -77,6 +101,12 @@ export function VerdictCard({ report }: { report: AuditReport }) {
         </h2>
 
         <p className="text-base leading-relaxed text-ink">{lede}</p>
+
+        {comparison?.method_basis === 'method_invariant_bound' ? (
+          <p className="text-xs leading-relaxed text-mute">
+            这里取的是名义年化、复利年化和按实际日期年化中最保守的一端：无论明示表写的是哪种口径，差额都超过项目容差。
+          </p>
+        ) : null}
 
         {comparison && rates && unsupportedDisclosureHint({ ...comparison, nominal_apr: rates.nominal_apr, effective_apr: rates.effective_apr, xirr_apr: rates.xirr_apr }) ? (
           <p className="text-sm text-amber">披露口径标注可能有误：按所标口径无法重算，但

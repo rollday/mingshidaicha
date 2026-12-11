@@ -44,7 +44,13 @@ function FeeItem({ fee, index, facts, sourceFacts, evidence, materials, suggesti
       <p className="font-medium">{fee.name || '待确认费用'}<span className="ml-2 text-sm font-normal text-mute">{timingNames[fee.timing]}</span></p>
       <Button variant="chip" onClick={() => onChange({ ...facts, fees: facts.fees.filter((_, i) => i !== index) })}>删除</Button>
     </div>
-    {fee.contingent !== true && <div className="max-w-48"><MoneyInput label={`${fee.name || '这项费用'}的金额`} value={fee.amount} onCommit={value => patch('amount', value)} /></div>}
+    {fee.contingent !== true && <div className="flex max-w-64 flex-col gap-2">
+      <MoneyInput label={`${fee.name || '这项费用'}的金额`} value={fee.amount} onCommit={value => patch('amount', value)} />
+      {fee.amount === null ? <Button variant="chip" pressed={fee.pricing_status === 'external_unspecified'}
+        onClick={() => patch('pricing_status', fee.pricing_status === 'external_unspecified' ? undefined : 'external_unspecified')}>
+        {fee.pricing_status === 'external_unspecified' ? '已标记：材料未写金额' : '当前材料未写金额'}
+      </Button> : null}
+    </div>}
     <p className="text-sm text-ink-soft"><b className="text-ink">{verdict.sentence}</b>{verdict.detail}</p>
     {judging && <div role="radiogroup" aria-label="这笔费用算在里面还是另收" className="flex flex-wrap gap-2">
       {([['算在里面', true], ['另收', false], ['不清楚', null]] as const).map(([label, value]) => <Button key={label} variant="chip" pressed={fee.included_in_cashflows === value} onClick={() => choose(value)}>{label}{hint && hint.suggested_value === value ? <span className="ml-1 text-xs font-normal text-mute">推荐</span> : null}</Button>)}

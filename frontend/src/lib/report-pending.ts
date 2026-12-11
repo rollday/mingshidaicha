@@ -1,6 +1,7 @@
 import type { LoanResult, RuleResult } from '../../../src/domain.ts';
-import { summarizeRules } from '../../../shared/rule-policy.ts';
-import { percent } from './format.ts';
+import { comparisonStatus } from '../../../shared/apr-comparison.ts';
+import { ruleListGroups, summarizeRules } from '../../../shared/rule-policy.ts';
+import { methodNames, percent } from './format.ts';
 
 export type PendingStep = { key: 'calculation' | 'rules' | 'summary'; title: string; done: boolean; detail: string };
 
@@ -14,17 +15,23 @@ export function pendingSteps(
 ): PendingStep[] {
   const calculation = checked?.calculation ?? null;
   const comparison = calculation?.calculation.comparison ?? null;
+  const status = comparisonStatus(comparison ?? undefined);
+  const computed = comparison?.computed_apr ?? null;
   const rules = checked?.rules?.length ? checked.rules : null;
   const summary = rules ? summarizeRules(rules) : null;
+  const groups = rules ? ruleListGroups(rules) : null;
   return [
     {
       key: 'calculation',
       title: '现金流与年化核算',
       done: Boolean(calculation),
       detail: calculation
-        ? comparison?.computed_apr != null
-          ? `已按确认数据生成现金流，实际年化约 ${percent(comparison.computed_apr)}`
-          : '现金流已生成，年化口径待确认'
+        ? status === 'complete' && computed != null
+          // 只有口径已确认（complete）才敢说“实际年化”。
+          ? `已按确认数据生成现金流，实际年化约 ${percent(computed)}`
+          : status === 'provisional' && computed != null
+            ? `现金流已生成，按${methodNames[comparison?.method ?? 'unknown']}推定约 ${percent(computed)}，口径待确认`
+            : '现金流已生成，年化口径待确认'
         : stage === 'calculate'
           ? '正在按确认的本金、还款额和费用生成现金流'
           : '等待开始核算',
@@ -34,7 +41,10 @@ export function pendingSteps(
       title: '规则核查',
       done: Boolean(rules),
       detail: rules
-        ? `已核对 ${rules.length} 项：已确认 ${summary?.counts.confirmed_issues ?? 0} 项，待核实 ${summary?.counts.pending_checks ?? 0} 项`
+        ? [
+            `已核对 ${rules.length} 项：已确认 ${summary?.counts.confirmed_issues ?? 0} 项，待核实 ${groups?.substantive.length ?? 0} 项`,
+            groups?.missingDocument.length ? `另有 ${groups.missingDocument.length} 项需补传明示表` : null,
+          ].filter(Boolean).join('，')
         : stage === 'check_rules'
           ? '正在逐条对照检查项'
           : '等待核算完成后开始',

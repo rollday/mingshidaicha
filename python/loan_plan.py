@@ -127,7 +127,8 @@ def _gen_standard(method: str, principal: Decimal, term: int, periods_per_year: 
 
 
 def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
-                start: date | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Decimal, list[dict[str, Any]]]:
+                start: date | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Decimal,
+                                             list[dict[str, Any]], list[dict[str, Any]]]:
     if not isinstance(fees, list):
         raise CalculationError("INVALID_INPUT", "fees must be an array")
     if len(fees) > 50:
@@ -136,6 +137,7 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
     fee_totals: list[dict[str, Any]] = []
     additional = _ZERO
     ledger: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
     missing: list[str] = []
     for index, fee in enumerate(fees):
         path = f"fees[{index}]"
@@ -157,6 +159,16 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
         if contingent is not False:
             continue
         amount_value = fee.get("amount")
+        if amount_value is None and fee.get("pricing_status") == "external_unspecified":
+            # 合同已约定收费但指向另行签署的协议：不阻断核算，只把该项列为成本下界之外的已知缺项。
+            if any(not isinstance(fee.get(key), str) or not fee[key].strip() for key in ("id", "name")):
+                continue
+            payee = fee.get("payee")
+            excluded.append({"id": fee["id"], "name": fee["name"],
+                             "payee": payee if isinstance(payee, str) and payee.strip() else None})
+            ledger.append({"fee_index": index, "id": fee["id"], "name": fee["name"],
+                           "category": "excluded_unspecified", "total": "0", "occurrences": []})
+            continue
         if amount_value is None:
             missing.append(f"{path}.amount")
             continue
@@ -216,7 +228,7 @@ def _build_fees(fees: Any, term: int, timing: str, dates: list[date] | None,
             calculation_fees.append(row)
     if missing:
         _missing(sorted(set(missing)))
-    return calculation_fees, fee_totals, additional, ledger
+    return calculation_fees, fee_totals, additional, ledger, excluded
 
 
 def _inconsistent(message: str, details: dict[str, Any]) -> None:
@@ -396,7 +408,7 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             # Contractual equal periods retain nominal/effective conventions even when a start date exists.
             payment_rows = _payment_rows(payment_amounts, timing=timing, dates=None)
 
-        fee_rows, fee_totals, total_additional_fees, fee_ledger = _build_fees(
+        fee_rows, fee_totals, total_additional_fees, fee_ledger, excluded_unspecified = _build_fees(
             payload.get("fees", []), term, timing, dates, start
         )
         standard_payments = (_gen_standard(method, principal, term, periods_per_year, apr, None)
@@ -458,6 +470,7 @@ def calculate_loan(payload: Any) -> dict[str, Any]:
             },
             "fee_totals": fee_totals,
             "fee_ledger": fee_ledger,
+            "excluded_unspecified_fees": excluded_unspecified,
             "reconciliation": reconciliation,
             "calendar_schedule": calendar_rows,
         }

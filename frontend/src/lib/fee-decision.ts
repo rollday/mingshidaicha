@@ -21,6 +21,13 @@ export function feeVerdict(fee: Fee, facts: CaseFacts, suggestion?: FeePrefill):
   if (fee.contingent === true) {
     return { tone: 'included', sentence: '这笔只在逾期、违约等情况下才产生，不参与年化计算。', detail: '不算进正常还款，保留在报告里说明即可。' };
   }
+  if (fee.pricing_status === 'external_unspecified' && fee.amount === null) {
+    return {
+      tone: 'unknown',
+      sentence: '合同约定了这项收费，但金额写在另行签署的协议里，本次材料没有数字。',
+      detail: '按不含这项计算，得到的是成本下界；报告会醒目标注，签字前务必索要那份协议补充核查。',
+    };
+  }
   if (fee.included_in_cashflows === true) {
     return { tone: 'included', sentence: `这笔钱已经算在${basis}里了。`, detail: '不用再单加；改动金额会重算真实年化。' };
   }
@@ -55,7 +62,8 @@ export function feeGaps(facts: CaseFacts): string[] {
     if ((!name || name === '待确认费用') && fee.amount === null && fee.timing === 'unknown') return;
     if (fee.contingent === null) { gaps.push(`${label}还没选“是否只在违约等情况下产生”。`); return; }
     if (fee.contingent) return;
-    if (fee.amount === null) gaps.push(`${label}还差金额。`);
+    // 已确认“另行签署协议、本次未载明金额”的费用不逼用户补金额，报告按成本下界提示。
+    if (fee.amount === null && fee.pricing_status !== 'external_unspecified') gaps.push(`${label}还差金额。`);
     if (!['upfront', 'per_period', 'at_maturity', 'specific_period'].includes(fee.timing)) gaps.push(`${label}还差收费时间。`);
     if (fee.included_in_cashflows === null) gaps.push(`${label}还没选“算在里面还是另收”。`);
     if (fee.timing === 'specific_period' && fee.period === null) gaps.push(`${label}还差收取期数。`);

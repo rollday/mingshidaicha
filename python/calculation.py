@@ -221,8 +221,26 @@ def _calculate(payload: Any) -> dict[str, Any]:
     }
     method = "simple" if disclosed_method == "unknown" else disclosed_method
     if disclosed_method == "unknown":
-        # The existing fallback only applies to a single maturity payment.
-        method_basis = "assumed_simple" if len(cashflows) == 2 and candidates["simple"] is not None else "unavailable"
+        # 口径未知时先做“口径无关下界”：只要最保守的一端仍与标注超出容差，
+        # 差异结论就不依赖口径选择；取离标注最近的一端，绝不夸大差额。
+        invariant = [(key, Decimal(value)) for key, value in (
+            ("nominal", candidates["nominal"]),
+            ("effective", candidates["effective"]),
+            ("xirr", candidates["xirr"]),
+        ) if value is not None]
+        bound: tuple[str, Decimal] | None = None
+        if quoted is not None and invariant:
+            lowest = min(value for _, value in invariant)
+            highest = max(value for _, value in invariant)
+            margin = tolerance + Decimal("1e-38")
+            if (lowest - quoted) * 100 > margin or (quoted - highest) * 100 > margin:
+                bound = min(invariant, key=lambda item: abs(item[1] - quoted))
+        if bound is not None:
+            method = bound[0]
+            method_basis = "method_invariant_bound"
+        else:
+            # The existing fallback only applies to a single maturity payment.
+            method_basis = "assumed_simple" if len(cashflows) == 2 and candidates["simple"] is not None else "unavailable"
     else:
         method_basis = "explicit"
     computed = candidates.get(method) if method_basis != "unavailable" else None
@@ -249,7 +267,12 @@ def _calculate(payload: Any) -> dict[str, Any]:
         "exceeds_tolerance": abs(gap) > tolerance + Decimal("1e-38") if gap is not None else None,
     }
     if disclosed_method == "unknown":
-        comparison["method_label"] = "按单利推定" if method_basis == "assumed_simple" else "待确认"
+        if method_basis == "assumed_simple":
+            comparison["method_label"] = "按单利推定"
+        elif method_basis == "method_invariant_bound":
+            comparison["method_label"] = "口径无关下界"
+        else:
+            comparison["method_label"] = "待确认"
     result["comparison"] = comparison
     return result
 

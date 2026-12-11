@@ -47,7 +47,7 @@ task.started → case.confirmed → case.checked
 
 每个命令都有唯一 `request_id`。前端须按 ID 关联进度和结果，不能把其他任务事件覆盖到当前任务。`case.confirmed` 会增加版本并保存修正记录；使用最新版本再次确认可以重算。`case.get {case_id}` 回读当前快照；`case.report {case_id,expected_revision}` 重试报告，必须已经确认过。
 
-计算结果的 `comparison.method_basis` 区分 `explicit`、`assumed_simple` 和 `unavailable`；`disclosed_method` 保留用户确认的原始披露口径。原口径未知且满足单利计算条件时，可以展示“按单利推定”的结果，R02 仍列为待核实；不能计算或缺少标注值时不生成差额结论。
+计算结果的 `comparison.method_basis` 区分 `explicit`、`assumed_simple`、`method_invariant_bound` 和 `unavailable`；`disclosed_method` 保留用户确认的原始披露口径。原口径未知时，先做口径无关下界判定：名义、复利与按实际日期三种口径中最保守的一端仍超出容差，才标记 `method_invariant_bound` 并判定为确认差异；落在灰区内仍按单利推定或待确认处理。不能计算或缺少标注值时不生成差额结论。
 
 `comparison.status` 为 `complete`、`provisional` 或 `unavailable`。完整比较同时提供披露年化、同口径重算值、有符号差额和是否超过容差。预计但未确认的单利口径为 `provisional`。无法比较时 `unavailable_reason` 区分缺少综合成本披露值、披露口径待确认和当前现金流无法按披露口径重算。其他可用年化继续保留并标注重算口径。明确标注单利且现金流为规则定额付息、到期一次还本时，可按实际支出计算单利年化。
 

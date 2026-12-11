@@ -22,6 +22,31 @@ function calculation(computed: string | null): LoanResult {
   } as unknown as LoanResult;
 }
 
+test('推定年化只说推定，不说成实际年化', () => {
+  const assumed = calculation('0.15');
+  assumed.calculation.comparison = {
+    method: 'simple', method_basis: 'assumed_simple', disclosed_method: 'unknown',
+    quoted_apr: '0.12', computed_apr: '0.15', gap_pp: '3', exceeds_tolerance: false,
+  };
+  const steps = pendingSteps('check_rules', { calculation: assumed, rules: [] });
+  assert.match(steps[0]!.detail, /按单利年化推定约 15\.00%，口径待确认/);
+  assert.doesNotMatch(steps[0]!.detail, /实际年化/);
+
+  const unknown = calculation(null);
+  const pending = pendingSteps('check_rules', { calculation: unknown, rules: [] });
+  assert.match(pending[0]!.detail, /年化口径待确认/);
+});
+
+test('缺件不计入等待页的待核实数量', () => {
+  const missing = { ...rule('R03', 'insufficient_data'), pending_group: 'missing_disclosure_doc' as const };
+  const steps = pendingSteps('write_report', {
+    calculation: calculation('0.12'),
+    rules: [rule('R07', 'triggered'), rule('R02', 'insufficient_data'), missing],
+  });
+  assert.match(steps[1]!.detail, /待核实 1 项/);
+  assert.match(steps[1]!.detail, /另有 1 项需补传明示表/);
+});
+
 test('等待页三步只由已推送的状态驱动，不新增请求', () => {
   const start = pendingSteps('calculate', null);
   assert.deepEqual(start.map((step) => step.done), [false, false, false]);

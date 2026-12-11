@@ -84,7 +84,8 @@ class CalculationTests(unittest.TestCase):
         self.assertIsNone(no_quote["gap_pp"])
         self.assertIsNone(no_quote["exceeds_tolerance"])
 
-        multi_period = calculate(periodic("1000", ["500", "600"], quoted_apr="0.10"))
+        # 没有标注值时无法做口径无关判定，仍回落到“待确认”。
+        multi_period = calculate(periodic("1000", ["500", "600"]))
         self.assertIsNone(multi_period["simple_apr"])
         self.assertEqual(multi_period["comparison"]["method"], "simple")
         self.assertEqual(multi_period["comparison"]["method_basis"], "unavailable")
@@ -92,6 +93,33 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual(multi_period["comparison"]["method_label"], "待确认")
         self.assertIsNone(multi_period["comparison"]["computed_apr"])
         self.assertIsNone(multi_period["comparison"]["gap_pp"])
+
+        # 同一份现金流一旦给出明显偏低的标注，就可按最保守口径直接判定差异。
+        bounded = calculate(periodic("1000", ["500", "600"], quoted_apr="0.10"))
+        self.assertEqual(bounded["comparison"]["method_basis"], "method_invariant_bound")
+
+    def test_unknown_method_uses_method_invariant_lower_bound(self):
+        result = calculate(periodic("1000", ["100"] * 12, quoted_apr="0.12"))
+        comparison = result["comparison"]
+        # 12% 标注低于名义/复利/实际日期三种口径的下沿：差异与口径选择无关。
+        self.assertEqual(comparison["method_basis"], "method_invariant_bound")
+        self.assertEqual(comparison["status"], "complete")
+        self.assertEqual(comparison["method"], "nominal")
+        self.assertEqual(comparison["method_label"], "口径无关下界")
+        self.assertEqual(comparison["computed_apr"], result["nominal_apr"])
+        self.assertTrue(comparison["exceeds_tolerance"])
+        expected = (Decimal(result["nominal_apr"]) - Decimal("0.12")) * 100
+        self.assertAlmostEqual(float(comparison["gap_pp"]), float(expected), places=2)
+        self.assertGreater(Decimal(comparison["gap_pp"]), Decimal("5"))
+
+    def test_unknown_method_stays_pending_inside_grey_zone(self):
+        result = calculate(periodic("1000", ["88.85"] * 12, quoted_apr="0.12"))
+        comparison = result["comparison"]
+        # 标注落在各口径之间（灰区）：不得升级为确认差异。
+        self.assertEqual(comparison["method_basis"], "unavailable")
+        self.assertEqual(comparison["status"], "unavailable")
+        self.assertIsNone(comparison["computed_apr"])
+        self.assertIsNone(comparison["exceeds_tolerance"])
 
     def test_comparison_uses_unrounded_values_and_strict_tolerance(self):
         result = calculate(periodic(

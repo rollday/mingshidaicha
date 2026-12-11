@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {caseFactsSchema,type CaseFacts,type LoanResult} from '../src/domain.ts';
 import {evaluateRules} from '../src/rules.ts';
-import {gradeRule,summarizeRules,RULE_GRADING_POLICY,type RuleNature,type RuleStatus} from '../shared/rule-policy.ts';
+import {gradeRule,summarizeRules,RULE_GRADING_POLICY,pendingGroupOf,type RuleNature,type RuleStatus} from '../shared/rule-policy.ts';
 import {CaseModel} from '../src/case-model.ts';
 import {config} from '../src/config.ts';
 import {generateReport} from '../src/report.ts';
@@ -63,6 +63,20 @@ test('summary counts partition the rules without promoting pending checks or hin
   assert.equal(summary.level,'blue');assert.deepEqual(summary.counts,{confirmed_issues:0,pending_checks:2,advisory_hints:1,not_triggered:1,not_applicable:1});
   assert.equal(summarizeRules([{nature:'disclosure',status:'triggered'}]).level,'yellow');
   assert.equal(summarizeRules([{nature:'prohibited',status:'triggered'}]).level,'red');
+});
+
+test('template summary counts only substantive pending checks, missing-document checks are separate',async()=>{
+  const f=facts();f.disclosure.present=null;f.disclosure.items_complete=null;
+  const rules=evaluateRules(f,null,[]);
+  const pending=rules.filter(rule=>rule.status==='insufficient_data');
+  const substantive=pending.filter(rule=>pendingGroupOf(rule)==='substantive').length;
+  const missing=pending.filter(rule=>pendingGroupOf(rule)==='missing_disclosure_doc').length;
+  const report=await generateReport(new CaseModel({...config,apiKey:undefined}),{facts:f,calculation:null,calculation_error:{code:'MISSING_FIELDS',message:'missing'},rules,evidence:[],corrections:[]},new AbortController().signal,()=>{});
+  assert.ok(missing>0);assert.ok(substantive>0);
+  // 概要里的待核实只数实质待核，不能把补传明示表的挂起项算进去。
+  assert.match(report.narrative.summary,new RegExp(`有 ${substantive} 项因信息不足待核实`));
+  assert.match(report.narrative.summary,new RegExp(`此外 ${missing} 项因缺少《综合融资成本明示表》`));
+  assert.doesNotMatch(report.narrative.summary,new RegExp(`有 ${pending.length} 项因信息不足`));
 });
 
 test('a partial template report remains blue with explicit incompleteness rather than a false risk issue',async()=>{

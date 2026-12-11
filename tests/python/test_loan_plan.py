@@ -36,6 +36,21 @@ def fee_case(disbursed="20000", payment="913.69", included=()):
 
 
 class LoanPlanTests(unittest.TestCase):
+    def test_external_unspecified_fee_is_a_cost_floor_not_a_blocker(self):
+        case = facts()
+        case["fees"] = [{"id": "guarantee", "name": "委托担保费", "amount": None,
+                         "timing": "per_period", "included_in_cashflows": False,
+                         "contingent": False, "pricing_status": "external_unspecified",
+                         "payee": "某担保公司"}]
+        result = calculate_loan(case)
+        # 不阻断核算，单独列为未载明费用；基准年化等于不含该项的算法。
+        self.assertEqual(result["excluded_unspecified_fees"],
+                         [{"id": "guarantee", "name": "委托担保费", "payee": "某担保公司"}])
+        self.assertEqual(result["fee_ledger"][-1]["category"], "excluded_unspecified")
+        baseline = calculate_loan(facts())
+        self.assertEqual(result["summary"]["total_payment"], baseline["summary"]["total_payment"])
+        self.assertEqual(result["calculation"]["nominal_apr"], baseline["calculation"]["nominal_apr"])
+
     def test_ledger_reconciles_mixed_and_contingent_fees(self):
         case = fee_case(disbursed="19400", payment="1033.69", included=("upfront_a", "guarantee"))
         case["fees"].append({"id": "late", "name": "Late", "contingent": True})

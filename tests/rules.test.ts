@@ -113,12 +113,24 @@ test('pending checks are split by cause so missing documents do not flood the li
     marketing_phrases: [],
   };
   const rows = run(facts, null);
-  // 缺明示表导致的挂起：合并成一张补件卡，不逐条刷屏。
-  for (const id of ['R01', 'R02', 'R03', 'R04', 'R10']) assert.equal(byId(rows, id).pending_group, 'missing_disclosure_doc', id);
+  // 缺明示表导致的挂起：合并成一张补件卡，不逐条刷屏；R02 属口径未知，始终逐项核实。
+  for (const id of ['R01', 'R03', 'R04', 'R10']) assert.equal(byId(rows, id).pending_group, 'missing_disclosure_doc', id);
+  assert.equal(byId(rows, 'R02').pending_group, 'substantive');
   // 关键事实未知：仍需逐项核实。
   for (const id of ['R06', 'R07', 'R08']) assert.equal(byId(rows, id).pending_group, 'substantive', id);
   // 已确认的规则不带待核分类。
   assert.equal(byId(rows, 'R09').pending_group, undefined);
+});
+
+test('R02 stays substantive when the disclosure table exists but the APR is unstated', () => {
+  const facts: CaseFacts = {
+    ...baseFacts,
+    disclosure: { present: true, quoted_apr: null, quoted_method: 'unknown', items_complete: true, contingent_disclosed: null },
+  };
+  const row = byId(run(facts, null), 'R02');
+  assert.equal(row.status, 'insufficient_data');
+  // 明示表不缺，只是没写年化：不能进“缺少明示表”的补件卡。
+  assert.equal(row.pending_group, 'substantive');
 });
 
 test('bank-only material marks R05 as not covered instead of a pending suspicion', () => {
@@ -127,6 +139,46 @@ test('bank-only material marks R05 as not covered instead of a pending suspicion
   assert.equal(row.status, 'insufficient_data');
   assert.equal(row.pending_group, 'not_covered');
   assert.match(row.reason, /未见平台或第三方收款线索/);
+});
+
+test('a fee priced only in a separate agreement turns disclosure checks into real findings', () => {
+  const facts: CaseFacts = {
+    ...baseFacts,
+    fees: [{
+      id: 'guarantee', name: '委托担保费', amount: null, timing: 'per_period', period: null,
+      payee: '某担保公司', payee_type: 'guarantor', in_disclosure: null, included_in_cashflows: false,
+      included_in_disclosed_cost: null, contingent: false, pricing_status: 'external_unspecified',
+    }],
+  };
+  const rows = run(facts);
+  assert.equal(byId(rows, 'R03').status, 'triggered');
+  assert.match(byId(rows, 'R03').reason, /另行签署的协议/);
+  assert.equal(byId(rows, 'R04').status, 'triggered');
+  assert.match(byId(rows, 'R04').reason, /未载明其金额或标准/);
+  // 明示表被标为完整时，不直接断言“明示表缺项”，而是转成实质待核。
+  assert.equal(byId(rows, 'R01').status, 'insufficient_data');
+  assert.equal(byId(rows, 'R01').pending_group, 'substantive');
+  assert.match(byId(rows, 'R01').reason, /请核对明示表是否确已列明/);
+});
+
+test('R02 confirms an unknown-method gap only when the conservative bound still exceeds tolerance', () => {
+  const bound = loanResult(true);
+  bound.calculation.comparison = {
+    method: 'nominal', method_basis: 'method_invariant_bound', disclosed_method: 'unknown',
+    method_label: '口径无关下界', quoted_apr: '0.12', computed_apr: '0.2253', gap_pp: '10.53', exceeds_tolerance: true,
+  };
+  const row = byId(run(baseFacts, bound), 'R02');
+  assert.equal(row.status, 'triggered');
+  assert.match(row.reason, /最保守一端/);
+  assert.match(row.reason, /仍建议核实/);
+
+  // 灰区仍保持待核实，不得升级为确认差异。
+  const grey = loanResult(true);
+  grey.calculation.comparison = {
+    method: 'simple', method_basis: 'assumed_simple', disclosed_method: 'unknown',
+    quoted_apr: '0.12', computed_apr: '0.1268', gap_pp: '0.68', exceeds_tolerance: true,
+  };
+  assert.equal(byId(run(baseFacts, grey), 'R02').status, 'insufficient_data');
 });
 
 test('R02 uses only Python comparison.exceeds_tolerance and preserves unknown', () => {

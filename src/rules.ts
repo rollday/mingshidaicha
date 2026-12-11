@@ -102,6 +102,8 @@ export function evaluateRules(
   }
 
   const output: RuleResult[] = [];
+  // 只有“明示表是否提供/是否完整未知”才算缺件；明示表给了但缺年化数值，属于实质待核。
+  const disclosureDocUnknown = facts.disclosure.present === null || facts.disclosure.items_complete === null;
   const push = (id: string, status: RuleResult['status'], reason: string, action: string, fields = disclosureFields,
     pendingGroup?: RuleResult['pending_group']) => {
     const dated=temporal.get(id);
@@ -111,25 +113,36 @@ export function evaluateRules(
     output.push(!decisive&&dated ? dated : result(id,status,reason,action,evidenceIds(evidence,fields),pendingGroup));
   };
 
+  // 合同约定“另行签署协议”但本次材料未载明金额的正常费用：不阻断核算，但必须算作披露缺项。
+  const externalUnspecified = facts.fees.filter(fee => fee.contingent === false && fee.pricing_status === 'external_unspecified');
+  const externalNames = externalUnspecified.slice(0, 3).map(fee => fee.name).join('、');
+
   push('R01', facts.disclosure.present === false || facts.disclosure.items_complete === false
     ? 'triggered'
-    : facts.disclosure.present === true && facts.disclosure.items_complete === true
-      ? 'not_triggered'
-      : 'insufficient_data',
+    : externalUnspecified.length
+      ? 'insufficient_data'
+      : facts.disclosure.present === true && facts.disclosure.items_complete === true
+        ? 'not_triggered'
+        : 'insufficient_data',
   facts.disclosure.present === false || facts.disclosure.items_complete === false
     ? '现有事实明确显示综合融资成本明示表缺失或项目不完整。'
-    : facts.disclosure.present === true && facts.disclosure.items_complete === true
-      ? '现有事实标记明示表存在且项目完整；本规则未发现明确缺项。'
-      : '明示表是否存在或项目是否完整未知，不能据此视为合规。',
+    : externalUnspecified.length
+      ? `已确认 ${externalUnspecified.length} 项已约定收费（${externalNames}）只指向另行签署的协议、未载明标准，请核对明示表是否确已列明该收费标准。`
+      : facts.disclosure.present === true && facts.disclosure.items_complete === true
+        ? '现有事实标记明示表存在且项目完整；本规则未发现明确缺项。'
+        : '明示表是否存在或项目是否完整未知，不能据此视为合规。',
   '核对明示表是否列明本金、各息费项目、收取方式、标准、主体及年化综合成本。', disclosureFields,
-  'missing_disclosure_doc');
+  disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
 
   const comparison = resultValue?.calculation.comparison;
   const status = comparisonStatus(comparison);
   const assumed = status === 'provisional';
+  const invariantBound = comparison?.method_basis === 'method_invariant_bound';
   const exceeds = status === 'complete' ? comparison?.exceeds_tolerance : null;
   push('R02', exceeds === true ? 'triggered' : exceeds === false ? 'not_triggered' : 'insufficient_data',
-    assumed && comparison?.exceeds_tolerance === true
+    invariantBound && exceeds === true
+      ? '即使按所有常见年化口径中的最保守一端重算，结果仍与表内标注相差超过项目容差（原披露口径仍建议核实）。'
+      : assumed && comparison?.exceeds_tolerance === true
       ? '按单利推定的重算差额超过项目容差；原披露口径未确认，须核实后才能判断是否真正存在差异。'
       : assumed && comparison?.exceeds_tolerance === false
         ? '按单利推定的重算差额未超过项目容差；原披露口径仍需确认。'
@@ -145,40 +158,44 @@ export function evaluateRules(
           return comparison?.unavailable_reason ? unavailableComparisonLabels[comparison.unavailable_reason] + '，暂不能判断差异。'
             : '缺少完整的同口径比较结果，暂不能判断差异。';
         })(),
-    '核实实际到账和还款安排，并明确明示表采用的年化口径。', disclosureFields,
-    comparison?.quoted_apr == null && facts.disclosure.quoted_apr == null ? 'missing_disclosure_doc' : 'substantive');
+    '核实实际到账和还款安排，并明确明示表采用的年化口径。', disclosureFields, 'substantive');
 
   const normalFees = facts.fees.filter((fee) => fee.contingent === false);
   const undisclosedNormal = normalFees.filter((fee) => fee.in_disclosure === false);
   const unknownNormalDisclosure = facts.fees.some(fee => fee.contingent === null) || normalFees.some((fee) => fee.in_disclosure === null);
-  push('R03', undisclosedNormal.length
+  push('R03', undisclosedNormal.length || externalUnspecified.length
     ? 'triggered'
     : unknownNormalDisclosure || facts.disclosure.items_complete !== true
       ? 'insufficient_data'
       : 'not_triggered',
   undisclosedNormal.length
     ? `已确认 ${undisclosedNormal.length} 项正常履约费用未列入明示表。`
-    : unknownNormalDisclosure || facts.disclosure.items_complete !== true
-      ? '正常履约费用的披露情况或费用清单完整性未知。'
-      : '已知正常履约费用均列入明示表，或明示项目完整且未发现缺项。',
+    : externalUnspecified.length
+      ? `已确认 ${externalUnspecified.length} 项正常履约费用只在另行签署的协议中约定，本次材料未载明其金额或标准。`
+      : unknownNormalDisclosure || facts.disclosure.items_complete !== true
+        ? '正常履约费用的披露情况或费用清单完整性未知。'
+        : '已知正常履约费用均列入明示表，或明示项目完整且未发现缺项。',
   '逐项核对利息、分期费及其他正常履约费用的披露。', feeFields.concat(disclosureFields),
-  facts.disclosure.items_complete !== true ? 'missing_disclosure_doc' : 'substantive');
+  disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
 
   const enhancementFees = normalFees.filter((fee) => fee.payee_type === 'guarantor' || /增信|担保/.test(fee.name));
   const omittedEnhancement = enhancementFees.filter((fee) => fee.included_in_disclosed_cost === false);
   const unknownEnhancement = facts.fees.some(fee => fee.contingent === null) || enhancementFees.some((fee) => fee.included_in_disclosed_cost === null);
-  push('R04', omittedEnhancement.length
+  const externalEnhancement = externalUnspecified.filter(fee => fee.payee_type === 'guarantor' || /增信|担保|保证保险/.test(fee.name));
+  push('R04', omittedEnhancement.length || externalEnhancement.length
     ? 'triggered'
     : unknownEnhancement || facts.disclosure.items_complete !== true
       ? 'insufficient_data'
       : 'not_triggered',
   omittedEnhancement.length
     ? `已确认 ${omittedEnhancement.length} 项正常增信费用未计入披露的综合融资成本。`
-    : unknownEnhancement || facts.disclosure.items_complete !== true
-      ? '是否存在或是否计入正常增信费用未知。'
-      : '已知正常增信费用均已计入，或完整披露事实未显示该项缺失。',
+    : externalEnhancement.length
+      ? `已确认 ${externalEnhancement.length} 项增信费用只在另行签署的协议中约定，本次材料未载明其金额或标准，尚不能确认是否计入披露的综合融资成本。`
+      : unknownEnhancement || facts.disclosure.items_complete !== true
+        ? '是否存在或是否计入正常增信费用未知。'
+        : '已知正常增信费用均已计入，或完整披露事实未显示该项缺失。',
   '核对担保、保证保险等正常增信费用是否纳入综合融资成本计算。', feeFields.concat(disclosureFields),
-  facts.disclosure.items_complete !== true ? 'missing_disclosure_doc' : 'substantive');
+  disclosureDocUnknown ? 'missing_disclosure_doc' : 'substantive');
 
   // A known platform fee does not cease to be a fee because its amount or
   // disclosure status is unknown. An explicitly zero amount is not a charge.
@@ -252,7 +269,7 @@ export function evaluateRules(
         ? '已提供营销文本，未命中当前确定性提示词；这不代表营销内容整体合规。'
         : '本次未提供营销宣传页面或话术材料，未纳入话术核查。',
     marketingMaterial
-      ? '人工核对原始营销页面、适用对象和上下文；本规则提示词范围及法律依据待核实。'
+      ? '人工核对原始营销页面、适用对象和宣传上下文，注意核实实际综合年化成本与费用明细。'
       : '如后续拿到营销页面、宣传截图或话术，再补充核查。',
     ['营销', 'marketing'], marketingMaterial ? 'substantive' : undefined);
 
@@ -270,7 +287,7 @@ export function evaluateRules(
       ? '事实标记或有成本披露完整；本规则未发现明确缺失。'
       : '或有成本披露情况未知；或有费用不作为正常履约费用触发红色费用提示。',
   '逐项核对正常还款之外、满足合同约定条件时才产生的或有成本、收取标准及收取主体。', feeFields.concat(disclosureFields),
-  contingentFees.length ? 'substantive' : 'missing_disclosure_doc');
+  disclosureDocUnknown && !contingentFees.length ? 'missing_disclosure_doc' : 'substantive');
 
   return output;
 }

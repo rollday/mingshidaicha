@@ -45,6 +45,16 @@ test('fee gaps name the exact missing item instead of letting the backend answer
   assert.match(feeGaps(facts)[0]!, /违约/);
 });
 
+test('a fee priced only in a separate agreement is submittable and explained as a cost floor', () => {
+  const facts = s2();
+  facts.fees[0]!.amount = null;
+  facts.fees[0]!.pricing_status = 'external_unspecified';
+  assert.equal(feeGaps(facts).some(item => /还差金额/.test(item)), false);
+  const verdict = feeVerdict(facts.fees[0]!, facts);
+  assert.match(verdict.sentence, /另行签署的协议/);
+  assert.match(verdict.detail, /成本下界/);
+});
+
 test('unknown answers stay submittable; only a completely empty fee blocks', () => {
   const unknown = s2();
   assert.deepEqual(feeBlockers(unknown), []);

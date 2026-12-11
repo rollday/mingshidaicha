@@ -567,8 +567,16 @@ def _append_fees(story: list[Any], report: dict[str, Any], styles: dict[str, Par
         fee_id = str(fee.get("id", ""))
         contingent = fee.get("contingent")
         total = totals_by_id.get(fee_id, {}).get("total")
-        total_text = _money(total) if contingent is False and total is not None else "或有费用" if contingent is True else "条件待确认"
-        if contingent is False and total is None:
+        external_unspecified = fee.get("pricing_status") == "external_unspecified" and fee.get("amount") is None
+        if external_unspecified:
+            total_text = "未计入，真实成本更高"
+        elif contingent is False and total is not None:
+            total_text = _money(total)
+        elif contingent is True:
+            total_text = "或有费用"
+        else:
+            total_text = "条件待确认"
+        if contingent is False and total is None and not external_unspecified:
             # Deterministic arithmetic from confirmed facts, not a model claim:
             # a fixed per-period amount over a confirmed term has a fixed total.
             total_text = _fallback_fee_total(fee, facts)
@@ -576,7 +584,7 @@ def _append_fees(story: list[Any], report: dict[str, Any], styles: dict[str, Par
         timing = _FEE_TIMING.get(_plain(fee.get("timing"), fallback="unknown", maximum=50), "时间待确认")
         details = f"收取主体：{_plain(fee.get('payee'))}（{payee_type}）；发生时间：{timing}；是否或有：{_tri(contingent)}；明示表：{_tri(fee.get('in_disclosure'))}；当前计入方式：{_fee_accounting(fee)}；已计入明示成本：{_tri(fee.get('included_in_disclosed_cost'))}"
         story.append(_paragraph(
-            f"{_plain(fee.get('name'), maximum=300)}：单次金额 {_money(fee.get('amount'))}；报告核算合计 {total_text}",
+            f"{_plain(fee.get('name'), maximum=300)}：单次金额 {'未载明（见关联协议）' if external_unspecified else _money(fee.get('amount'))}；报告核算合计 {total_text}",
             styles["subsection"],
             maximum=1200,
         ))
@@ -951,6 +959,16 @@ def create_report_pdf(payload: Any) -> bytes:
     story.append(_paragraph(summary_label, styles["section"], maximum=100))
     story.append(_paragraph(summary, styles["callout"], maximum=12500))
     counts = conclusion.get("counts") if isinstance(conclusion.get("counts"), dict) else {}
+    # 待核实只数“实质待核”；缺件与未覆盖单列说明，与前端 RuleList/VerdictCard 口径一致。
+    pending_groups = {"substantive": 0, "missing_disclosure_doc": 0, "not_covered": 0}
+    report_rules = report.get("rules")
+    if isinstance(report_rules, list):
+        for rule in report_rules:
+            if not isinstance(rule, dict) or rule.get("status") != "insufficient_data":
+                continue
+            group = rule.get("pending_group")
+            pending_groups[group if group in pending_groups else "substantive"] += 1
+    grouped = any(pending_groups.values())
     count_labels = (
         ("确认问题", "confirmed_issues"),
         ("待核实", "pending_checks"),
@@ -958,12 +976,31 @@ def create_report_pdf(payload: Any) -> bytes:
     )
     count_text = []
     for label, key in count_labels:
-        value = counts.get(key)
+        value = pending_groups["substantive"] if key == "pending_checks" and grouped else counts.get(key)
         if _number(value) == 0:
             continue
         count_text.append(f"{label}：{_plain(value, fallback='待确认')}")
+    extras = []
+    if pending_groups["missing_disclosure_doc"]:
+        extras.append(f"另 {pending_groups['missing_disclosure_doc']} 项需补传《综合融资成本明示表》")
+    if pending_groups["not_covered"]:
+        extras.append(f"{pending_groups['not_covered']} 项本次材料未覆盖")
+    if extras:
+        # 只有真的印了“待核实：N”才好说“不计入上面”，否则直接陈述。
+        has_pending_label = any(text.startswith("待核实：") for text in count_text)
+        count_text.append("、".join(extras) + ("，不计入上面待核实" if has_pending_label else ""))
     if count_text:
         story.append(_paragraph("；".join(count_text), styles["small"]))
+
+    calculation = report.get("calculation") if isinstance(report.get("calculation"), dict) else {}
+    excluded_fees = calculation.get("excluded_unspecified_fees")
+    if isinstance(excluded_fees, list) and excluded_fees:
+        names = "、".join(_plain(item.get("name"), maximum=120) for item in excluded_fees if isinstance(item, dict) and item.get("name"))
+        story.append(_paragraph(
+            f"注意：当前重算年化未包含合同提及但未载明金额的费用（{names}）。真实综合成本大概率高于当前数值，签字前请务必索要关联收费协议补充核查。",
+            styles["callout"],
+            maximum=1200,
+        ))
 
     _append_key_metrics(story, report, styles, width)
     _append_actions(story, report, styles, title="先做什么", limit=5)

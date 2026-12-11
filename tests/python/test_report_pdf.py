@@ -234,6 +234,55 @@ class ReportPdfTests(unittest.TestCase):
         self.assertNotIn("附录：费用明细、规则依据与更正记录", first_page)
         self.assertIn("附录：费用明细、规则依据与更正记录", second_page)
 
+    def test_excluded_unspecified_fee_is_flagged_on_the_first_page(self):
+        payload = sample_payload()
+        report = payload["report"]
+        report["facts"]["fees"] = [{
+            "id": "guarantee", "name": "委托担保费", "amount": None, "timing": "per_period", "period": None,
+            "payee": "某担保公司", "payee_type": "guarantor", "in_disclosure": None,
+            "included_in_cashflows": False, "included_in_disclosed_cost": None,
+            "contingent": False, "pricing_status": "external_unspecified",
+        }]
+        report["calculation"]["excluded_unspecified_fees"] = [
+            {"id": "guarantee", "name": "委托担保费", "payee": "某担保公司"},
+        ]
+        document = fitz.open(stream=create_report_pdf(payload), filetype="pdf")
+        first_page = document[0].get_text()
+        whole = "\n".join(page.get_text() for page in document)
+        document.close()
+        self.assertIn("未包含合同提及但未载明金额的费用（委托担保费）", first_page)
+        # 中文按字断行，跨行不影响语义；比对前去掉换行与空格。
+        compact = first_page.replace("\n", "").replace(" ", "")
+        self.assertIn("真实综合成本大概率高于当前数值，签字前请务必索要关联收费协议补充核查。", compact)
+        self.assertIn("未载明（见关联协议）", whole)
+        self.assertIn("未计入，真实成本更高", whole)
+
+    def test_pending_counts_follow_substantive_group_and_list_suffixes(self):
+        payload = sample_payload()
+        report = payload["report"]
+        report["conclusion"]["counts"] = {
+            "confirmed_issues": 0, "pending_checks": 3, "advisory_hints": 0,
+            "not_triggered": 0, "not_applicable": 0,
+        }
+        report["rules"] = [
+            {"rule_id": "R02", "title": "披露年化口径", "status": "insufficient_data",
+             "pending_group": "substantive", "reason": "明示表未写年化", "action": "核对口径"},
+            {"rule_id": "R01", "title": "明示表要素", "status": "insufficient_data",
+             "pending_group": "missing_disclosure_doc", "reason": "未见表", "action": "补传"},
+            {"rule_id": "R04", "title": "增信费用", "status": "insufficient_data",
+             "pending_group": "missing_disclosure_doc", "reason": "未见表", "action": "补传"},
+        ]
+        document = fitz.open(stream=create_report_pdf(payload), filetype="pdf")
+        first_page = document[0].get_text()
+        whole = "\n".join(page.get_text() for page in document)
+        document.close()
+        # 待核实只数实质待核，缺件单列，不能把 3 项都算成疑点。
+        self.assertIn("待核实：1", first_page)
+        self.assertNotIn("待核实：3", first_page)
+        self.assertIn("另 2 项需补传《综合融资成本明示表》", first_page)
+        self.assertIn("（实质待核）", whole)
+        self.assertIn("（需补传明示表）", whole)
+
     def test_corrections_use_chinese_field_names_and_never_dump_json(self):
         payload = sample_payload()
         report = payload["report"]

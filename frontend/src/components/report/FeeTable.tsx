@@ -197,14 +197,17 @@ export function FeeTable({ report }: { report: AuditReport }) {
   ];
   const rowsFor = (fees: typeof report.facts.fees) => fees.map((fee) => {
     const totalView = feeTotalView(fee, totals, termPeriods);
-    const totalLabel = fee.contingent === true
-      ? '或有费用，单独列示'
-      : fee.contingent === null
-        ? '发生条件待确认'
-        : totalView.total === null ? '尚未核算' : `${money(totalView.total)}${totalView.basis ? `（${totalView.basis}）` : ''}`;
+    const externalUnspecified = fee.pricing_status === 'external_unspecified' && fee.amount === null;
+    const totalLabel = externalUnspecified
+      ? '未计入，真实成本更高'
+      : fee.contingent === true
+        ? '或有费用，单独列示'
+        : fee.contingent === null
+          ? '发生条件待确认'
+          : totalView.total === null ? '尚未核算' : `${money(totalView.total)}${totalView.basis ? `（${totalView.basis}）` : ''}`;
     return {
-      name: <span className="flex flex-wrap items-center gap-2">{fee.name}{fee.contingent === true ? <Tag tone="amber">或有费用</Tag> : null}</span>,
-      amount: fee.amount === null ? '待确认' : money(fee.amount),
+      name: <span className="flex flex-wrap items-center gap-2">{fee.name}{externalUnspecified ? <Tag tone="amber">未载明金额</Tag> : null}{fee.contingent === true ? <Tag tone="amber">或有费用</Tag> : null}</span>,
+      amount: externalUnspecified ? <span className="text-amber">未载明（见关联协议）</span> : fee.amount === null ? '待确认' : money(fee.amount),
       total: totalLabel,
       accounting: feeAccountingLabel(fee),
       payee: <span>{fee.payee ?? '主体待确认'}<span className="ml-1 text-xs text-mute">· {payeeNames[fee.payee_type]}</span></span>,
