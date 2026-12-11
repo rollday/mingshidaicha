@@ -1,9 +1,13 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { Button, Card } from '../components/base/index.tsx';
 import type { CaseState } from '../lib/case-client.ts';
 import { guessMaterialRole, type MaterialRole } from '../lib/upload-roles.ts';
 import { estimateDemoFee, formatDemoFee } from '../lib/demo-estimate.ts';
+import { describeRedaction, redactSensitive } from '../lib/redact-text.ts';
 import type { Mode, Sample } from '../types/audit.ts';
+
+// 打码弹窗只在用户点“涂抹隐私”时才加载，首屏包体不受影响。
+const ImageMaskModal = lazy(() => import('../components/ImageMaskModal.tsx'));
 
 type SelectedFile = { file: File; role: MaterialRole };
 const stageNames: Record<string, string> = { upload: '上传材料', parse_pdf: '读取 PDF 文本', read_images: '识别图片内容', extract_case: '抽取并对齐事实', prepare_review: '准备核对信息', calculate: '生成现金流并核算', check_rules: '对照检查项', write_report: '撰写报告' };
@@ -21,7 +25,7 @@ export function UploadDropzone({ onFiles, disabled }: { onFiles: (files: File[])
       <svg className="size-9 shrink-0 text-mute" viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M11 5h13l7 7v23H11zM24 5v7h7" stroke="currentColor" strokeWidth="1.5" /><path className="text-blue" d="M21 29V17m0 0-5 5m5-5 5 5" stroke="currentColor" strokeWidth="1.5" /></svg>
       <div className="min-w-0 flex-1">
         <h2 className="text-lg font-medium">拖入明示表、合同或还款计划</h2>
-        <p className="mt-1 text-sm text-mute">PDF / JPG / PNG，最多五份，每份不超过 10MB；也可以直接粘贴文字</p>
+        <p className="mt-1 text-sm text-mute">PDF / JPG / PNG，PDF 最多 5 份、截图最多 10 张，每份不超过 10MB；也可以直接粘贴文字</p>
       </div>
     </div>
     <input ref={input} type="file" multiple accept=".pdf,.png,.jpg,.jpeg" className="sr-only" aria-label="选择贷款材料" disabled={disabled} onChange={event => { onFiles([...(event.target.files ?? [])]); event.target.value = ''; }} />
@@ -91,11 +95,14 @@ export function Faq() {
 
 export default function Upload({ state, mode, onStart, onManual, onCancel }: { state: CaseState; mode: Mode; onStart: (files: SelectedFile[], text: string, purpose: string) => void; onManual: () => void; onCancel: () => void }) {
   const [files, setFiles] = useState<SelectedFile[]>([]), [text, setText] = useState(''), [purpose, setPurpose] = useState(''), [error, setError] = useState('');
+  const [masking, setMasking] = useState<number | null>(null), [notice, setNotice] = useState('');
   const ready = state.connection === 'ready' && !state.busy;
   const samples = state.samples.filter(sample => sample.context.is_student === (mode === 'student'));
   const addFiles = (incoming: File[]) => {
     if (incoming.some(file => file.size > 10485760 || !/\.(pdf|jpe?g|png)$/i.test(file.name))) { setError('请选择 10MB 以内的 PDF、PNG 或 JPG 文件。'); return; }
-    if (incoming.length + files.length > 5) { setError('每次最多提交五份材料。'); return; }
+    const all = [...files.map(item => item.file), ...incoming];
+    const pdfs = all.filter(file => /\.pdf$/i.test(file.name)).length;
+    if (pdfs > 5 || all.length - pdfs > 10) { setError('PDF 最多 5 份、图片最多 10 张，可以先删掉一些再添加。'); return; }
     setError(''); setFiles([...files, ...incoming.map(file => ({ file, role: guessMaterialRole(file.name) }))]);
   };
   return <section className="animate-rise"><h1 className="font-serif text-display font-bold">{mode === 'student' ? '先看清这笔学生贷，再决定借不借。' : <>借一笔钱，<br className="sm:hidden" />先看清要还多少。</>}</h1><p className="mt-3 max-w-3xl text-base text-ink-soft">{mode === 'student' ? '校园贷、培训分期、互联网消费贷，规则不一样；先把本金、还款和额外费用摊开。' : '把明示表和合同放在一起，核对本金、还款与额外费用。'}</p><div className="mt-6 grid items-stretch gap-6 sm:grid-cols-3">
@@ -103,9 +110,10 @@ export default function Upload({ state, mode, onStart, onManual, onCancel }: { s
       <Card className="flex min-w-0 flex-1 flex-col gap-5">
         {state.busy ? <LoadingSteps stage={state.stage} onCancel={onCancel} /> : <><UploadDropzone onFiles={addFiles} disabled={!ready} />
           {error && <p role="alert" className="text-sm text-ink-soft">{error}</p>}
-          {files.map((item, index) => <div key={`${item.file.name}-${index}`} className="flex flex-wrap items-center gap-3 rounded-md border border-line p-3"><span className="min-w-0 flex-1 break-all text-sm">{item.file.name}</span><select className="min-h-10 rounded-md border border-line-strong bg-surface px-2 text-sm" title="先按文件名猜的类型，猜得不对可以改" aria-label={`${item.file.name}的材料类型`} value={item.role} onChange={event => setFiles(files.map((file, i) => i === index ? { ...file, role: event.target.value as MaterialRole } : file))}>{[['other', '材料类型待确认'], ['disclosure', '明示表'], ['contract', '借款合同'], ['schedule', '还款计划']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><Button variant="chip" onClick={() => setFiles(files.filter((_, i) => i !== index))}>移除</Button></div>)}
-          {files.length > 0 && <p className="text-2xs text-mute">材料类型先按文件名猜，猜错了直接改下拉。</p>}
-          <details className="border-t border-line pt-4"><summary className="cursor-pointer text-sm text-ink-soft">或粘贴材料文字</summary><textarea className="mt-3 min-h-32 w-full rounded-md border border-line-strong bg-surface p-3 text-sm focus:border-blue" aria-label="材料文字" placeholder="粘贴明示表或合同中的完整相关段落" value={text} onChange={event => setText(event.target.value)} /></details>
+          {notice && <p role="status" className="text-2xs text-mute">{notice}</p>}
+          {files.map((item, index) => <div key={`${item.file.name}-${index}`} className="flex flex-wrap items-center gap-3 rounded-md border border-line p-3"><span className="min-w-0 flex-1 break-all text-sm">{item.file.name}</span><select className="min-h-10 rounded-md border border-line-strong bg-surface px-2 text-sm" title="先按文件名猜的类型，猜得不对可以改" aria-label={`${item.file.name}的材料类型`} value={item.role} onChange={event => setFiles(files.map((file, i) => i === index ? { ...file, role: event.target.value as MaterialRole } : file))}>{[['other', '材料类型待确认'], ['disclosure', '明示表'], ['contract', '借款合同'], ['schedule', '还款计划']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{!item.file.type.includes('pdf') && <Button variant="chip" onClick={() => setMasking(index)}>涂抹隐私</Button>}<Button variant="chip" onClick={() => setFiles(files.filter((_, i) => i !== index))}>移除</Button></div>)}
+          {files.length > 0 && <p className="text-2xs text-mute">材料类型先按文件名猜，猜错了直接改下拉；图片可以先点“涂抹隐私”盖掉证件号。</p>}
+          <details className="border-t border-line pt-4"><summary className="cursor-pointer text-sm text-ink-soft">或粘贴材料文字</summary><textarea className="mt-3 min-h-32 w-full rounded-md border border-line-strong bg-surface p-3 text-sm focus:border-blue" aria-label="材料文字" placeholder="粘贴明示表或合同中的完整相关段落" value={text} onChange={event => setText(event.target.value)} /><div className="mt-2 flex flex-wrap items-center gap-3"><Button variant="chip" disabled={!text.trim()} onClick={() => { const result = redactSensitive(text); setText(result.text); setNotice(describeRedaction(result.counts)); }}>一键隐藏敏感号</Button><span className="text-2xs text-mute">只在本页替换身份证号、手机号和银行卡号，不联网。</span></div></details>
           <div className="flex flex-wrap gap-3"><Button variant="primary" disabled={!ready || (!files.length && !text.trim())} onClick={() => onStart(files, text, purpose)}>读取材料</Button><Button disabled={!ready} onClick={onManual}>手工填写</Button></div>
         </>}
         <div className="flex flex-1 items-center border-t border-line pt-2 [&>section]:w-full"><FlowBand /></div>
@@ -117,5 +125,5 @@ export default function Upload({ state, mode, onStart, onManual, onCancel }: { s
       {/* 滑块只在本页做纯前端估算，不必等后端连接就绪，否则首屏会觉得卡住。 */}
       <FeeSliderCard />
     </aside>
-  </div><Faq /><p className="mt-5 text-2xs text-mute">结果供材料核对使用，不参与借贷决策。</p></section>;
+  </div>{masking !== null && files[masking] ? <Suspense fallback={null}><ImageMaskModal file={files[masking]!.file} onCancel={() => setMasking(null)} onDone={masked => { setFiles(files.map((item, index) => index === masking ? { ...item, file: masked } : item)); setMasking(null); setNotice('已把涂抹后的图片替换为待上传文件，原图没有离开本机。'); }} /></Suspense> : null}<Faq /><p className="mt-5 text-2xs text-mute">结果供材料核对使用，不参与借贷决策。</p></section>;
 }

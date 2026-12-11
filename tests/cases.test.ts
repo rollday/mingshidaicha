@@ -3,7 +3,7 @@ import test from 'node:test';
 import { config } from '../src/config.ts';
 import { commandSchema } from '../src/contracts.ts';
 import { caseFactsSchema } from '../src/domain.ts';
-import { CaseWorkflow, caseDifferences, remapFeeEvidence } from '../src/cases.ts';
+import { CaseWorkflow, caseDifferences, remapFeeEvidence, batchVisualPages } from '../src/cases.ts';
 import { displayDecimal, generateReport, type ReportInput } from '../src/report.ts';
 import { CaseModel, locateQuote } from '../src/case-model.ts';
 import {LenderSearchService} from '../src/lender-search.ts';
@@ -135,4 +135,24 @@ test('report accepts approved correction values directly and can also render cor
   const report = await generateReport(model, { facts: facts(), calculation: null, calculation_error: null, rules: [], evidence: [], corrections: [{ field: 'fees[0].amount', before: '50', after: '55' }] }, new AbortController().signal, () => {});
   assert.equal(calls, 1); assert.equal(report.generation.mode, 'ai'); assert.equal(report.generation.attempts, 1);
   assert.equal(report.narrative.summary, '服务费从50元改为55元。');
+});
+
+test('visual pages are transcribed in 4-page batches with a 12-page ceiling', () => {
+  // ≤4 页仍是单批：老路径的调用次数和耗时完全不变。
+  assert.deepEqual(batchVisualPages([1, 2, 3, 4]), [[1, 2, 3, 4]]);
+  assert.deepEqual(batchVisualPages([2, 5, 9]), [[2, 5, 9]]);
+  assert.deepEqual(batchVisualPages([]), []);
+  // 9 页切成 3 批，两批并发跑完再跑最后一批。
+  assert.deepEqual(batchVisualPages([1, 2, 3, 4, 5, 6, 7, 8, 9]), [[1, 2, 3, 4], [5, 6, 7, 8], [9]]);
+  // 单份材料最多转录 12 页，超出部分不再切批（保持 30 页 PDF 的解析成本不变）。
+  assert.deepEqual(batchVisualPages(Array.from({ length: 20 }, (_, index) => index + 1)), [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]);
+});
+
+test('contract keeps a total ceiling while per-type limits stay with the server', () => {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const parse = (count: number) => commandSchema.safeParse({ type: 'case.start', request_id: 'a', documents: Array.from({ length: count }, (_, index) => ({ document_id: id(index + 1), role: 'other' })) });
+  // 10 张截图是本次新增的能力；11~15 由服务端按“PDF 5 份 / 图片 10 张”分别拦截。
+  assert.equal(parse(10).success, true);
+  assert.equal(parse(15).success, true);
+  assert.equal(parse(16).success, false);
 });

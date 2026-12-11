@@ -17,6 +17,20 @@ import type {Activity} from '../shared/progress.ts';
 type Command = Extract<z.infer<typeof commandSchema>, { type: 'case.start' | 'case.confirm' | 'case.get' | 'case.report' | 'lender.search' | 'lender.detail' }>;
 type Emit = (type: string, data: unknown) => void;
 type Document = { path: string; mime: string };
+
+/** 每批转写页数、并发批数，以及单份材料最多转录的页数。 */
+export const VISUAL_BATCH_PAGES = 4, VISUAL_CONCURRENCY = 2, VISUAL_PAGE_LIMIT = 12;
+
+/** 把需要转录的页码切成批次：≤4 页仍是一批，零额外调用。 */
+export function batchVisualPages(pages: number[]): number[][] {
+  const batches: number[][] = [];
+  for (const page of pages.slice(0, VISUAL_PAGE_LIMIT)) {
+    const last = batches.at(-1);
+    if (last && last.length < VISUAL_BATCH_PAGES) last.push(page);
+    else batches.push([page]);
+  }
+  return batches;
+}
 type CaseRecord = {
   id: string; revision: number; status: 'review' | 'completed'; original: CaseFacts; facts: CaseFacts;
   extraction: CaseExtraction; materials: SourceMaterial[];
@@ -132,8 +146,19 @@ export class CaseWorkflow {
         } else visualPages = [1];
         if (visualPages.length) {
           emit('task.progress', { stage: 'read_images', document_id: item.document_id });
-          const visual = await runPython(this.settings, 'prepare_visual', { path: stored.path, pages: visualPages, max_pages: 4 }, signal) as { images: { page: number; data: string }[] };
-          const transcribed = await this.model.transcribe(visual.images, signal, progress('read_images'));
+          // 扫描件页数多时按 4 页一批、最多同时两批：单批仍是原来的 1 次调用，
+          // 少于 5 页的老路径完全不变，不引入额外等待。
+          const batches = batchVisualPages(visualPages);
+          const transcribed: { page: number; text: string }[] = [];
+          for (let index = 0; index < batches.length; index += VISUAL_CONCURRENCY) {
+            const group = batches.slice(index, index + VISUAL_CONCURRENCY);
+            const results = await Promise.all(group.map(async pagesBatch => {
+              const visual = await runPython(this.settings, 'prepare_visual', { path: stored.path, pages: pagesBatch, max_pages: pagesBatch.length }, signal) as { images: { page: number; data: string }[] };
+              return this.model.transcribe(visual.images, signal, progress('read_images'));
+            }));
+            for (const pages of results) transcribed.push(...pages);
+          }
+          transcribed.sort((a, b) => a.page - b.page);
           log('read_images','completed',`已转录 ${transcribed.length} 页图片文字，金额仍需对照原图核对`,{document_id:item.document_id});
           const textPages = new Map(pages.map(p => [p.page, p]));
           for (const page of transcribed) textPages.set(page.page, page);

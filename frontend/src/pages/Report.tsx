@@ -3,6 +3,7 @@ import type { AuditReport } from '../types/audit.ts';
 import { Button } from '../components/base/index.tsx';
 import { money } from '../lib/format.ts';
 import { CorrectionsNotice } from '../components/report/CorrectionsNotice.tsx';
+import { ActionTools } from '../components/report/ActionTools.tsx';
 import { FeeTable } from '../components/report/FeeTable.tsx';
 import { Glossary } from '../components/report/Glossary.tsx';
 import { LenderCheck } from '../components/report/LenderCheck.tsx';
@@ -95,6 +96,7 @@ export default function Report({
         <VerdictCard report={report} />
         <FeeTable report={report} />
         <RuleList report={report} onReset={onReset} />
+        <ActionTools report={report} />
         <LenderCheck report={report} busy={busy} onSearch={onSearch} onReadOfficial={onReadOfficial} />
         <Glossary />
         <CorrectionsNotice report={report} />
