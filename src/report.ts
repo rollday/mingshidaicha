@@ -35,10 +35,14 @@ function numberKey(value: string): string {
   return normalizedFraction ? `${normalizedWhole}.${normalizedFraction}` : normalizedWhole;
 }
 
+// 数值与单位一并核对。容差 0.5 个百分点不能用来证明收了 0.5 元或利率为 0.5%。
+const quantity = /(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(个百分点|万元|元|期|%|项|处)?/g;
 function allowedNumbers(values: Record<string, string>): Set<string> {
   const numbers = new Set<string>();
   for (const value of Object.values(values)) {
-    for (const match of value.normalize('NFKC').match(/\d+(?:\.\d+)?/g) ?? []) numbers.add(numberKey(match));
+    for (const [, amount, unit = ''] of value.normalize('NFKC').matchAll(quantity)) {
+      numbers.add(numberKey(amount!) + unit);
+    }
   }
   return numbers;
 }
@@ -52,8 +56,8 @@ function tidySummary(summary: string): string {
 
 function validateNarrativeText(text: string, values: Record<string, string>, allowed: Set<string>, field: string): string {
   const stripped = text.replace(/\{\{([\w.]+)\}\}/g, (_match, key: string) => {
-    if (!(key in values)) throw new AppError('REPORT_UNKNOWN_VALUE', '报告引用了不存在的计算字段。', 502);
-    return '';
+    if (!Object.hasOwn(values, key)) throw new AppError('REPORT_UNKNOWN_VALUE', '报告引用了不存在的计算字段。', 502);
+    return ' ';
   });
   if (/[{}]/.test(stripped)) throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含不完整的数值占位符。`, 502);
   if (/https?:\/\//i.test(stripped)) throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含链接，报告不允许自行引用来源。`, 502);
@@ -62,14 +66,20 @@ function validateNarrativeText(text: string, values: Record<string, string>, all
   }
   const absoluteClaim = stripped.match(/完全合规|没有风险|不存在风险|已核实资质|违法|应当退费/);
   if (absoluteClaim) throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含未经许可的定性词语“${absoluteClaim[0]}”。`, 502);
-  for (const match of stripped.normalize('NFKC').match(/\d+(?:\.\d+)?/g) ?? []) {
-    if (!allowed.has(numberKey(match))) {
-      throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含未经许可的数字 ${match}；请改用 allowed_tokens 中的占位符。`, 502);
+  for (const [, amount, unit = ''] of stripped.normalize('NFKC').matchAll(quantity)) {
+    if (!allowed.has(numberKey(amount!) + unit)) {
+      throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含未经许可的数字 ${amount}${unit}，请改用 allowed_tokens 中的占位符。`, 502);
     }
   }
-  return text.replace(/\{\{([\w.]+)\}\}([ \t]*(?:个百分点|元|期|%|％))?/g, (_match, key: string, suffix?: string) => {
+  return text.replace(/\{\{([\w.]+)\}\}([ \t]*(?:个百分点|万元|元|期|%|％|项|处))?/g, (_match, key: string, suffix?: string) => {
     const value = values[key]!;
-    return value + (suffix && !value.endsWith(suffix.trim().normalize('NFKC')) ? suffix : '');
+    if (!suffix) return value;
+    const unit = value.match(/(?:个百分点|万元|元|期|%|项|处)$/)?.[0];
+    if (!unit) return value + suffix;
+    if (unit !== suffix.trim().normalize('NFKC')) {
+      throw new AppError('REPORT_UNSUPPORTED_CLAIM', field + '使用了与数值不符的单位，请直接使用占位符。', 502);
+    }
+    return value;
   });
 }
 
@@ -135,11 +145,35 @@ function tokens(input: ReportInput) {
     'calc.gap_pp': displayDecimal(calc?.comparison.gap_pp ?? null) + '个百分点',
   };
   for (const key of ['nominal_apr', 'effective_apr', 'simple_apr', 'xirr_apr'] as const) if (calc?.[key] !== null && calc?.[key] !== undefined) result[`calc.${key}`] = displayDecimal(calc[key], 2, 2) + '%';
-  if (input.calculation) for (const [key, value] of Object.entries(input.calculation.summary)) result[`summary.${key}`] = displayDecimal(value) + '元';
+  if (input.calculation) {
+    for (const [key, value] of Object.entries(input.calculation.summary)) result[`summary.${key}`] = displayDecimal(value) + '元';
+    // 容差、费用合计、笔数都是输入里已确定的数字：模型正常引用时不该被当成编造。
+    const tolerance = (input.calculation.input as { comparison_tolerance_pp?: string } | undefined)?.comparison_tolerance_pp ?? '0.5';
+    result['calc.tolerance_pp'] = displayDecimal(tolerance, 2) + '个百分点';
+    for (const [index, total] of (input.calculation.fee_totals ?? []).entries()) {
+      // 未载明金额的费用没有合计，不能渲染成“未知元”再被模型当数字引用。
+      if (total.total === null) continue;
+      const position = input.facts.fees.findIndex(fee => fee.id === total.id);
+      if (position >= 0) result[`fees.${position}.total`] = displayDecimal(total.total) + '元';
+      result[`fee_totals.${index}.total`] = displayDecimal(total.total) + '元';
+    }
+  }
+  if (input.facts.loan.nominal_apr !== null) result['loan.nominal_apr'] = displayDecimal(input.facts.loan.nominal_apr, 2, 2) + '%';
+  const counts = summarizeRules(input.rules).counts;
+  result['counts.confirmed_issues'] = counts.confirmed_issues + '项';
+  result['counts.pending_checks'] = counts.pending_checks + '项';
+  result['counts.substantive_pending'] = input.rules.filter(rule => rule.status === 'insufficient_data' && pendingGroupOf(rule) === 'substantive').length + '项';
+  result['counts.missing_disclosure_doc'] = input.rules.filter(rule => rule.status === 'insufficient_data' && pendingGroupOf(rule) === 'missing_disclosure_doc').length + '项';
+  result['fees.count'] = input.facts.fees.length + '项';
   for (const [index, fee] of input.facts.fees.entries()) if (fee.amount !== null) result[`fees.${index}.amount`] = displayDecimal(fee.amount) + '元';
   for (const [index, correction] of input.corrections.entries()) for (const side of ['before', 'after'] as const) {
     const value = correction[side];
-    result[`corrections.${index}.${side}`] = value === null ? '待确认' : typeof value === 'boolean' ? value ? '是' : '否' : typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) && /amount|principal|disbursed|payment/.test(correction.field) ? displayDecimal(value) + '元' : String(value);
+    result[`corrections.${index}.${side}`] = value === null ? '待确认' : typeof value === 'boolean' ? value ? '是' : '否'
+      : typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)
+        ? /amount|principal|disbursed|payment/.test(correction.field) ? displayDecimal(value) + '元'
+          : /apr|rate/i.test(correction.field) ? displayDecimal(value, 2, 2) + '%'
+          : String(value)
+        : String(value);
   }
   return result;
 }

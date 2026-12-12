@@ -13,6 +13,7 @@ import { displayDecimal, generateReport, omittedVisualPagesNotice, type AuditRep
 import { LenderSearchService, type LenderSearchResult } from './lender-search.ts';
 import {OfficialInfoService} from './official-info.ts';
 import type {Activity} from '../shared/progress.ts';
+import { formatPageRanges } from '../shared/page-ranges.ts';
 
 type Command = Extract<z.infer<typeof commandSchema>, { type: 'case.start' | 'case.confirm' | 'case.get' | 'case.report' | 'lender.search' | 'lender.detail' }>;
 type Emit = (type: string, data: unknown) => void;
@@ -144,12 +145,15 @@ export class CaseWorkflow {
         seen.add(item.document_id);
         const stored = document(item.document_id);
         if (!stored) throw new AppError('DOCUMENT_NOT_FOUND', '材料不存在或不属于当前会话。', 404);
-        let pages: { page: number; text: string }[] = [];
+        let pages: SourceMaterial['pages'] = [];
         let visualPages: number[] = [];
         if (stored.mime === 'application/pdf') {
           emit('task.progress', { stage: 'parse_pdf', document_id: item.document_id });
-          const parsed = await runPython(this.settings, 'parse_pdf', { path: stored.path, max_pages: this.settings.maxPdfPages }, signal,p=>log('parse_pdf','completed',`第 ${documentIndex+1}/${command.documents.length} 份材料：已读取第 ${p.page}/${p.total_pages} 页`,{document_id:item.document_id,page:p.page,total_pages:p.total_pages})) as { pages: { page: number; text: string }[] };
-          pages = parsed.pages;
+          const parsed = await runPython(this.settings, 'parse_pdf', { path: stored.path, max_pages: this.settings.maxPdfPages }, signal,p=>log('parse_pdf','completed',`第 ${documentIndex+1}/${command.documents.length} 份材料：已读取第 ${p.page}/${p.total_pages} 页`,{document_id:item.document_id,page:p.page,total_pages:p.total_pages})) as { pages: { page: number; text: string; tables?: string[] }[] };
+          // 只把正文与还原表格送进模型；blocks/words 坐标留给 document.parsed 供前端高亮，避免挤占上下文。
+          pages = parsed.pages.map(page => page.tables?.length
+            ? { page: page.page, text: page.text, tables: page.tables }
+            : { page: page.page, text: page.text });
           visualPages = pages.filter(p => !p.text.trim()).map(p => p.page);
           emit('document.parsed', { document_id: item.document_id, ...parsed });
           log('parse_pdf','completed',`PDF 原文读取完成，共 ${pages.length} 页`,{document_id:item.document_id});
@@ -168,12 +172,13 @@ export class CaseWorkflow {
           for (let index = 0; index < batches.length; index += VISUAL_CONCURRENCY) {
             const group = batches.slice(index, index + VISUAL_CONCURRENCY);
             const results = await Promise.all(group.map(async pagesBatch => {
-              const visual = await runPython(this.settings, 'prepare_visual', { path: stored.path, pages: pagesBatch, max_pages: pagesBatch.length }, signal) as { images: { page: number; data: string }[] };
-              return this.model.transcribe(visual.images, signal, progress('read_images'));
+              const visual = await runPython(this.settings, 'prepare_visual', { path: stored.path, pages: pagesBatch, max_pages: pagesBatch.length, format: 'jpeg' }, signal) as { images: { page: number; data: string; mime?: string }[] };
+              const pages = await this.model.transcribe(visual.images, signal, progress('read_images'));
+              // 每批转完立刻上报：2 批并发时先完成的批次不必等慢批次。
+              log('read_images', 'completed', `已完成第 ${formatPageRanges(pagesBatch)} 页图像识别（共 ${Math.min(visualPages.length, VISUAL_PAGE_LIMIT)} 页）`, { document_id: item.document_id });
+              return pages;
             }));
-            for (const pages of results) {
-              transcribed.push(...pages.map(page => ({ ...page, text: readableTranscription(page.text) })));
-            }
+            for (const pages of results) transcribed.push(...pages.map(page => ({ ...page, text: readableTranscription(page.text) })));
           }
           log('read_images','completed',`已从 ${transcribed.filter(page => page.text).length} 页图片中读出文字，金额仍需对照原图核对`,{document_id:item.document_id});
           const textPages = new Map(pages.map(p => [p.page, p]));
@@ -194,15 +199,15 @@ export class CaseWorkflow {
           const group = batches.slice(index, index + VISUAL_CONCURRENCY);
           await Promise.all(group.map(async batch => {
             const images = await Promise.all(batch.map(async entry => {
-              const visual = await runPython(this.settings, 'prepare_visual', { path: entry.path, pages: [1], max_pages: 1 }, signal) as { images: { page: number; data: string }[] };
+              const visual = await runPython(this.settings, 'prepare_visual', { path: entry.path, pages: [1], max_pages: 1, format: 'jpeg' }, signal) as { images: { page: number; data: string; mime?: string }[] };
               const image = visual.images[0];
-              return image ? { id: entry.id, data: image.data } : null;
+              return image ? { id: entry.id, data: image.data, mime: image.mime } : null;
             }));
-            const usable = images.filter((item): item is { id: string; data: string } => item !== null);
+            const usable = images.filter((item): item is { id: string; data: string; mime: string | undefined } => item !== null);
             if (!usable.length) return;
             // 批内用虚拟页号 1..k 送给模型，再按顺序映射回各自的第 1 页。
             const transcribed = await this.model.transcribe(
-              usable.map((item, page) => ({ page: page + 1, data: item.data })), signal, progress('read_images'));
+              usable.map((item, page) => ({ page: page + 1, data: item.data, mime: item.mime })), signal, progress('read_images'));
             let readable = 0;
             for (const page of transcribed) {
               const owner = usable[page.page - 1];
@@ -234,7 +239,19 @@ export class CaseWorkflow {
         log('read_images', 'warning', omittedVisualPagesNotice([coverage])[0]!, { document_id: item.document_id });
       }
       if (command.text?.trim()) materials.push({ id: 'text', role: 'other', pages: [{ page: 1, text: command.text }] });
-      if (materials.reduce((n, m) => n + m.pages.reduce((a, p) => a + p.text.length, 0), 0) > 200000) throw new AppError('DOCUMENT_TOO_LONG', '合并后的材料过长，请拆分。', 413);
+      // 先保留全部原文，剩余空间才用于整张辅助表。不要截断表格或挤掉后续材料。
+      const pages = materials.flatMap(material => material.pages);
+      let remaining = 200000 - pages.reduce((n, page) => n + page.text.length, 0);
+      if (remaining < 0) throw new AppError('DOCUMENT_TOO_LONG', '合并后的材料过长，请拆分。', 413);
+      for (const page of pages) {
+        if (!page.tables) continue;
+        page.tables = page.tables.filter(table => {
+          if (table.length > remaining) return false;
+          remaining -= table.length;
+          return true;
+        });
+        if (!page.tables.length) delete page.tables;
+      }
       checkpoint();
       emit('task.progress', { stage: command.manual_facts ? 'prepare_review' : 'extract_case' });
       const extraction: CaseExtraction = command.manual_facts ? { facts: command.manual_facts, evidence: [], questions: [], conflicts: [] }

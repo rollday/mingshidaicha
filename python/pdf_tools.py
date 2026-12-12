@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import re
 from typing import Any, Callable
 
 
@@ -12,6 +15,51 @@ class PdfError(Exception):
         self.code = code
         self.message = message
         self.details = details
+
+
+def _format_markdown_table(rows: list[list[Any]]) -> str | None:
+    cleaned: list[list[str]] = []
+    for row in rows[:200]:
+        if not isinstance(row, (list, tuple)):
+            continue
+        cells = [re.sub(r"\s+", " ", str(cell or "")).strip().replace("|", "\\|") for cell in row]
+        if any(cells):
+            cleaned.append(cells)
+    if len(cleaned) < 2:
+        return None
+    col_count = max(len(r) for r in cleaned)
+    if col_count < 2:
+        return None
+    normalized = [r + [""] * (col_count - len(r)) for r in cleaned]
+    header = "| " + " | ".join(normalized[0]) + " |"
+    separator = "| " + " | ".join(["---"] * col_count) + " |"
+    body = ["| " + " | ".join(row) + " |" for row in normalized[1:]]
+    return "\n".join([header, separator, *body])
+
+
+def _extract_page_tables(page: Any, page_text: str) -> list[str]:
+    if not page_text.strip():
+        return []
+    try:
+        # PyMuPDF 1.28+ prints a pymupdf_layout suggestion to stdout on first find_tables() call.
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = page.find_tables()
+    except Exception:
+        return []
+    tables: list[str] = []
+    total_chars = 0
+    for tab in getattr(found, "tables", [])[:20]:
+        try:
+            md = _format_markdown_table(tab.extract())
+        except Exception:
+            continue
+        if not md:
+            continue
+        if total_chars + len(md) > 40000:
+            break
+        tables.append(md)
+        total_chars += len(md)
+    return tables
 
 
 def parse_pdf(
@@ -58,8 +106,15 @@ def parse_pdf(
                 blocks.append({"bbox": [float(v) for v in block[:4]], "display_bbox": display_box(block[:4]), "text": text})
             words = [{"bbox": [float(v) for v in word[:4]], "display_bbox": display_box(word[:4]), "text": str(word[4])}
                      for word in page.get_text("words", sort=True)]
-            pages.append({"page": page_index + 1, "width": float(rect.width), "height": float(rect.height),
-                          "rotation": page.rotation, "text": page.get_text("text"), "blocks": blocks, "words": words})
+            text = page.get_text("text")
+            tables = _extract_page_tables(page, text)
+            page_entry: dict[str, Any] = {
+                "page": page_index + 1, "width": float(rect.width), "height": float(rect.height),
+                "rotation": page.rotation, "text": text, "blocks": blocks, "words": words,
+            }
+            if tables:
+                page_entry["tables"] = tables
+            pages.append(page_entry)
             if progress is not None:
                 progress({"stage": "parse_pdf", "page": page_index + 1, "total_pages": page_count})
         return {"page_count": page_count, "pages": pages,

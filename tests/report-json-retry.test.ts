@@ -55,6 +55,82 @@ test('narratives may repeat an approved token value but receive a precise retry 
   assert.doesNotMatch(fixture.systems[1]!,/错误为REPORT_UNSUPPORTED_CLAIM/);
 });
 
+test('approved tolerance, fee totals, counts and APR corrections are not treated as invented numbers',async()=>{
+  const facts = caseFactsSchema.parse({
+    loan: { principal: '10000', disbursed: '10000', term_periods: 12, period_payment: '888.49', start_date: '2026-09-01' },
+    disclosure: { present: true, quoted_apr: '0.12', quoted_method: 'nominal', items_complete: true, contingent_disclosed: true },
+    fees: [{ id: 'f1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+  });
+  const rule = { rule_id: 'R03', title: '正常履约费用披露', status: 'triggered' as const, reason: '已确认 1 项正常履约费用未列入明示表。', action: '核对合同费用与明示表。', citation: null, evidence_ids: [], ...gradeRule('disclosure', 'triggered') };
+  const summary = '本次确认 1 项问题：服务费合计 600.00 元，比较容差 0.50 个百分点。披露年化更正为 12.00%。';
+  const fixture = mockModel([JSON.stringify({ summary, findings: [{ rule_id: 'R03', explanation: '服务费未列入明示表，需要核对。' }], actions: [], limitations: ['资料有限'] })]);
+  const report = await generateReport(fixture.model, {
+    facts,
+    calculation: {
+      input: { comparison_tolerance_pp: '0.5' },
+      calculation: { cashflows: [], nominal_apr: '0.12', effective_apr: '0.12', simple_apr: '0.12', xirr_apr: null,
+        comparison: { method: 'nominal', method_basis: 'explicit' as const, disclosed_method: 'nominal', quoted_apr: '0.12', computed_apr: '0.12', gap_pp: '0', exceeds_tolerance: false } },
+      summary: { principal: '10000', disbursed: '10000', total_repayment: '10661.88', total_additional_fees: '600', total_payment: '11261.88', total_cost: '1261.88' },
+      fee_totals: [{ id: 'f1', name: '服务费', total: '600', contingent: false }],
+    },
+    calculation_error: null,
+    rules: [rule],
+    evidence: [],
+    corrections: [{ field: 'facts.disclosure.quoted_apr', before: '0.12', after: '0.12' }],
+  }, new AbortController().signal, () => {});
+  assert.equal(fixture.calls(), 1);
+  assert.equal(report.generation.mode, 'ai');
+  assert.equal(report.conclusion.summary, summary);
+});
+
+test('new count and tolerance values cannot authorize amounts or rates in drafts or reports', async () => {
+  const writing = (summary: string) => JSON.stringify({ summary, findings: [], actions: [], limitations: ['请核对材料'] });
+  const valid = '共核实 {{counts.confirmed_issues}} 项，比较容差 {{calc.tolerance_pp}} 个百分点。';
+  for (const invalid of ['你一共要还 0.50 元。', '利率是0.50%。', '借款共12元。', '本次收取{{calc.tolerance_pp}}元。', '共收{{fees.count}}元。']) {
+    const fixture = mockModel([writing(invalid), writing(valid)]);
+    const drafts: string[] = [];
+    const report = await generateReport(fixture.model, calculatedInput(), new AbortController().signal, () => {},
+      draft => { if (draft.attempt === 1) drafts.push(...draft.sections.map(section => section.text)); });
+    assert.equal(fixture.calls(), 2, invalid);
+    assert.equal(report.narrative.summary, '共核实 0项，比较容差 0.50个百分点。');
+    assert.ok(!drafts.some(text => /要还|利率|借款|收取|共收/.test(text)), invalid);
+  }
+});
+
+test('a fee without a disclosed total exposes no total token and never renders an unknown amount', async () => {
+  const original = calculatedInput();
+  const fixture = mockModel(Array(2).fill('{"summary":"本次费用合计为 {{fee_totals.1.total}}。","findings":[],"actions":[],"limitations":["资料有限"]}'));
+  const report = await generateReport(fixture.model, {
+    ...original,
+    facts: caseFactsSchema.parse({
+      loan: { principal: '1000', disbursed: '1000', term_periods: 12, period_payment: '100', start_date: '2026-09-01' },
+      fees: [{ id: 'f1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }, { id: 'f2', name: '担保费', amount: null, timing: 'per_period', contingent: false }],
+    }),
+    calculation: { ...original.calculation, fee_totals: [{ id: 'f1', name: '服务费', total: '600', contingent: false }, { id: 'f2', name: '担保费', total: null as unknown as string, contingent: false }] },
+  }, new AbortController().signal, () => {});
+  assert.equal(fixture.calls(), 2);
+  assert.equal(report.generation.mode, 'template');
+  assert.equal(report.generation.error_code, 'REPORT_UNKNOWN_VALUE');
+  assert.doesNotMatch(JSON.stringify(report), /未知元/);
+});
+
+test('a disclosed fee total still renders through its token', async () => {
+  const original = calculatedInput();
+  const summary = '本次费用合计为 {{fee_totals.0.total}}。';
+  const fixture = mockModel([JSON.stringify({ summary, findings: [], actions: [], limitations: ['资料有限'] })]);
+  const report = await generateReport(fixture.model, {
+    ...original,
+    facts: caseFactsSchema.parse({
+      loan: { principal: '1000', disbursed: '1000', term_periods: 12, period_payment: '100', start_date: '2026-09-01' },
+      fees: [{ id: 'f1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+    }),
+    calculation: { ...original.calculation, fee_totals: [{ id: 'f1', name: '服务费', total: '600', contingent: false }] },
+  }, new AbortController().signal, () => {});
+  assert.equal(fixture.calls(), 1);
+  assert.equal(report.generation.mode, 'ai');
+  assert.equal(report.conclusion.summary, '本次费用合计为 600.00元。');
+});
+
 test('template fallback summary uses the concrete triggered-rule reason',async()=>{
   const model=new CaseModel({...config,apiKey:undefined});
   model.json=async()=>({summary:'包含非法数字99',findings:[],actions:[],limitations:['资料有限']});

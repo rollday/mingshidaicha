@@ -19,7 +19,7 @@ export type Session = { session_id: string; session_token: string; websocket_pat
 export type ApiError = { code: string; message: string; details?: unknown };
 export type DocumentParsed = {
   document_id: string; page_count: number; needs_vision: boolean;
-  pages: { page: number; width: number; height: number; rotation?: number; text: string; blocks: LayoutText[]; words?: LayoutText[] }[];
+  pages: { page: number; width: number; height: number; rotation?: number; text: string; blocks: LayoutText[]; words?: LayoutText[]; tables?: string[] }[];
 };
 export type LayoutText = { bbox: [number, number, number, number]; display_bbox?: [number, number, number, number]; text: string };
 type Envelope<T extends string, D> = { version: 1; type: T; request_id: string | null; timestamp: string; data: D };

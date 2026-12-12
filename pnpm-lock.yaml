@@ -169,6 +169,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
+      jsonrepair:
+        specifier: ^3.15.0
+        version: 3.15.0
       openai:
         specifier: ^7.43.0
         version: 7.43.0(ws@8.22.0)(zod@4.6.7)
@@ -1175,6 +1178,10 @@ packages:
   json5@2.2.3:
     resolution: {integrity: sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg==}
     engines: {node: '>=6'}
+    hasBin: true
+
+  jsonrepair@3.15.0:
+    resolution: {integrity: sha512-wy8OTjwsJwQRnQJkKnMJJ9vcytRdBPAgIF/Hy6+s1dAj42BHMKiyL8JzEieIl3JY7idt8eyHwBWTO8mh/+mtwA==}
     hasBin: true
 
   lightningcss-android-arm64@1.32.0:
@@ -2372,6 +2379,8 @@ snapshots:
   json-schema-typed@8.0.2: {}
 
   json5@2.2.3: {}
+
+  jsonrepair@3.15.0: {}
 
   lightningcss-android-arm64@1.32.0:
     optional: true

@@ -131,6 +131,17 @@ test('layout-only quote matching restores source text and never changes a number
   assert.equal(locateQuote('实际到账10000元。', '实际到账10000元，另收费。'), null);
 });
 
+test('quote matching tolerates half-width punctuation but still returns the full-width source', () => {
+  const source = '借款本金：10,000元（共12期），年化12%';
+  // 模型常把全角标点写成半角：能配上，但必须还原成原文的标点。
+  assert.equal(locateQuote(source, '借款本金:10,000元(共12期),年化12%'), source);
+  assert.equal(locateQuote(source, '借款本金:10,001元(共12期),年化12%'), null);
+  assert.equal(locateQuote('服务费150元', '50元'), null);
+  assert.equal(locateQuote('服务费1.50元', '50元'), null);
+  assert.equal(locateQuote('服务费150元，管理费50元', '50元'), '50元');
+  assert.equal(locateQuote('服务费１，１５０元', '150元'), null);
+});
+
 test('report accepts approved correction values directly and can also render correction placeholders', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
   let calls = 0;
@@ -255,4 +266,49 @@ test('contract keeps a total ceiling while per-type limits stay with the server'
   assert.equal(parse(10).success, true);
   assert.equal(parse(15).success, true);
   assert.equal(parse(16).success, false);
+});
+
+test('case.start forwards restored Markdown tables to the model while keeping layout coordinates only in document.parsed', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mingshidaicha-table-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pdf = join(dir, 'table.pdf');
+  execFileSync(config.python, ['-c',
+    'import sys\nfrom reportlab.lib import colors\nfrom reportlab.platypus import SimpleDocTemplate, Table, TableStyle\ndoc = SimpleDocTemplate(sys.argv[1])\nt = Table([["Fee Item", "Amount", "Timing"], ["Service Fee", "50", "Per Month"]])\nt.setStyle(TableStyle([("GRID", (0,0), (-1,-1), 0.5, colors.black)]))\ndoc.build([t])', pdf]);
+
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  let seenMaterials: any[] = [];
+  workflow.model.extract = async materials => {
+    seenMaterials = materials;
+    return { facts: facts(), evidence: [], questions: [], conflicts: [] };
+  };
+
+  let parsedEvent: any;
+  const signal = new AbortController().signal;
+  const docId = '00000000-0000-4000-8000-000000000021';
+  await workflow.execute(
+    commandSchema.parse({ type: 'case.start', request_id: 'a', documents: [{ document_id: docId, role: 'disclosure' }] }) as any,
+    signal,
+    (type, data) => { if (type === 'document.parsed') parsedEvent = data; },
+    id => id === docId ? { path: pdf, mime: 'application/pdf' } : undefined,
+  );
+
+  const modelPage = seenMaterials[0]?.pages[0];
+  assert.ok(modelPage);
+  assert.ok(Array.isArray(modelPage.tables) && modelPage.tables.length === 1);
+  assert.match(modelPage.tables[0], /\|.*Service Fee.*\|.*50.*\|/);
+  assert.equal('blocks' in modelPage, false);
+  assert.equal('words' in modelPage, false);
+
+  assert.ok(Array.isArray(parsedEvent?.pages?.[0]?.blocks));
+  assert.ok(Array.isArray(parsedEvent?.pages?.[0]?.words));
+
+  // 重建表格只是辅助信息，不能挤掉原文，也不能让合并后的材料突破 20 万字。
+  const text = '文'.repeat(200000 - modelPage.text.length);
+  await workflow.execute(
+    commandSchema.parse({ type: 'case.start', request_id: 'b', text, documents: [{ document_id: docId, role: 'disclosure' }] }) as any,
+    signal, () => {}, id => id === docId ? { path: pdf, mime: 'application/pdf' } : undefined,
+  );
+  assert.equal(seenMaterials[0].pages[0].text, modelPage.text);
+  assert.equal(seenMaterials[1].pages[0].text, text);
+  assert.equal(seenMaterials[0].pages[0].tables, undefined);
 });
