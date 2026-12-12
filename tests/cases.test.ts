@@ -263,3 +263,38 @@ test('contract keeps a total ceiling while per-type limits stay with the server'
   assert.equal(parse(15).success, true);
   assert.equal(parse(16).success, false);
 });
+
+test('case.start forwards restored Markdown tables to the model while keeping layout coordinates only in document.parsed', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mingshidaicha-table-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pdf = join(dir, 'table.pdf');
+  execFileSync(config.python, ['-c',
+    'import sys\nfrom reportlab.lib import colors\nfrom reportlab.platypus import SimpleDocTemplate, Table, TableStyle\ndoc = SimpleDocTemplate(sys.argv[1])\nt = Table([["Fee Item", "Amount", "Timing"], ["Service Fee", "50", "Per Month"]])\nt.setStyle(TableStyle([("GRID", (0,0), (-1,-1), 0.5, colors.black)]))\ndoc.build([t])', pdf]);
+
+  const workflow = new CaseWorkflow({ ...config, apiKey: undefined });
+  let seenMaterials: any[] = [];
+  workflow.model.extract = async materials => {
+    seenMaterials = materials;
+    return { facts: facts(), evidence: [], questions: [], conflicts: [] };
+  };
+
+  let parsedEvent: any;
+  const signal = new AbortController().signal;
+  const docId = '00000000-0000-4000-8000-000000000021';
+  await workflow.execute(
+    commandSchema.parse({ type: 'case.start', request_id: 'a', documents: [{ document_id: docId, role: 'disclosure' }] }) as any,
+    signal,
+    (type, data) => { if (type === 'document.parsed') parsedEvent = data; },
+    id => id === docId ? { path: pdf, mime: 'application/pdf' } : undefined,
+  );
+
+  const modelPage = seenMaterials[0]?.pages[0];
+  assert.ok(modelPage);
+  assert.ok(Array.isArray(modelPage.tables) && modelPage.tables.length === 1);
+  assert.match(modelPage.tables[0], /\|.*Service Fee.*\|.*50.*\|/);
+  assert.equal('blocks' in modelPage, false);
+  assert.equal('words' in modelPage, false);
+
+  assert.ok(Array.isArray(parsedEvent?.pages?.[0]?.blocks));
+  assert.ok(Array.isArray(parsedEvent?.pages?.[0]?.words));
+});

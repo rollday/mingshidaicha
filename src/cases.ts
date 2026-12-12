@@ -145,12 +145,15 @@ export class CaseWorkflow {
         seen.add(item.document_id);
         const stored = document(item.document_id);
         if (!stored) throw new AppError('DOCUMENT_NOT_FOUND', '材料不存在或不属于当前会话。', 404);
-        let pages: { page: number; text: string }[] = [];
+        let pages: SourceMaterial['pages'] = [];
         let visualPages: number[] = [];
         if (stored.mime === 'application/pdf') {
           emit('task.progress', { stage: 'parse_pdf', document_id: item.document_id });
-          const parsed = await runPython(this.settings, 'parse_pdf', { path: stored.path, max_pages: this.settings.maxPdfPages }, signal,p=>log('parse_pdf','completed',`第 ${documentIndex+1}/${command.documents.length} 份材料：已读取第 ${p.page}/${p.total_pages} 页`,{document_id:item.document_id,page:p.page,total_pages:p.total_pages})) as { pages: { page: number; text: string }[] };
-          pages = parsed.pages;
+          const parsed = await runPython(this.settings, 'parse_pdf', { path: stored.path, max_pages: this.settings.maxPdfPages }, signal,p=>log('parse_pdf','completed',`第 ${documentIndex+1}/${command.documents.length} 份材料：已读取第 ${p.page}/${p.total_pages} 页`,{document_id:item.document_id,page:p.page,total_pages:p.total_pages})) as { pages: { page: number; text: string; tables?: string[] }[] };
+          // 只把正文与还原表格送进模型；blocks/words 坐标留给 document.parsed 供前端高亮，避免挤占上下文。
+          pages = parsed.pages.map(page => page.tables?.length
+            ? { page: page.page, text: page.text, tables: page.tables }
+            : { page: page.page, text: page.text });
           visualPages = pages.filter(p => !p.text.trim()).map(p => p.page);
           emit('document.parsed', { document_id: item.document_id, ...parsed });
           log('parse_pdf','completed',`PDF 原文读取完成，共 ${pages.length} 页`,{document_id:item.document_id});

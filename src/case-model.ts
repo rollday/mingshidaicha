@@ -51,6 +51,30 @@ export function locateQuote(source: string, quote: string): string | null {
   return source.slice(foldedSource.map[foldedIndex]!, foldedSource.map[foldedIndex + foldedQuote.length - 1]! + 1);
 }
 
+function locatePageQuote(page: SourceMaterial['pages'][number], quote: string): string | null {
+  const direct = locateQuote(page.text, quote);
+  if (direct) return direct;
+  if (!page.tables?.length) return null;
+  if (quote.includes('|')) {
+    const stripped = quote
+      .split(/\r?\n/)
+      .filter(line => !/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(line))
+      .map(line => line.replace(/\\\|/g, '|').replace(/\|/g, ' '))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (/[\p{L}\p{N}]/u.test(stripped)) {
+      const matched = locateQuote(page.text, stripped);
+      if (matched) return matched;
+    }
+  }
+  for (const table of page.tables) {
+    const matched = locateQuote(table, quote);
+    if (matched && /[\p{L}\p{N}]/u.test(matched)) return matched;
+  }
+  return null;
+}
+
 function verifyExtractionEvidence(output: CaseExtraction, materials: SourceMaterial[]): CaseExtraction {
   const ids = new Set<string>();
   for (const evidence of output.evidence) {
@@ -58,7 +82,7 @@ function verifyExtractionEvidence(output: CaseExtraction, materials: SourceMater
     ids.add(evidence.id);
     const source = materials.find(m => m.id === evidence.document_id);
     const pages = evidence.page === null ? source?.pages : source?.pages.filter(p => p.page === evidence.page);
-    const matched = pages?.map(p => locateQuote(p.text, evidence.quote)).find(q => q !== null);
+    const matched = pages?.map(p => locatePageQuote(p, evidence.quote)).find(q => q !== null);
     if (!matched) throw new AppError('UNSUPPORTED_EVIDENCE', '抽取结果包含无法在对应材料中找到的摘录。', 502,
       { evidence_id: evidence.id, field: evidence.field, document_id: evidence.document_id, page: evidence.page });
     evidence.quote = matched;
@@ -169,7 +193,7 @@ loan金额单位必须元；本金principal和实际到账disbursed分开，原�
 fees逐项结构为{id:'f1',name,amount:字符串或null,timing:'upfront'|'per_period'|'at_maturity'|'specific_period'|'unknown',period:整数或null,payee:名称或null,payee_type:'lender'|'platform'|'guarantor'|'other'|'unknown',in_disclosure:布尔或null,included_in_cashflows:布尔或null,included_in_disclosed_cost:布尔或null,contingent:布尔或null,pricing_status:'stated'|'external_unspecified'|'unknown'（仅在“另行签署协议”场景填external_unspecified）}。amount是单次金额，每期费用由Python扩展。不能把利息作为fee重复计算；百分比费用无法直接提取金额时填null。正常费用contingent=false；逾期罚息/提前还款等附条件收费contingent=true。借款必须缴纳的保险保费属于正常费用，保险理赔是否发生不改变保费是否为正常履约成本。若合同只写“以另行签署的《担保/咨询/服务合同》约定为准”等已约定收费、但本次材料未载明金额，必须保留该费用：amount填null、contingent填false、pricing_status填'external_unspecified'，并摘录该句原文；不要因为缺金额就丢弃或并入其他费用。费用已包含在实际到账净额或约定还款额中时included_in_cashflows=true；明确在其之外另收时false，不确定null并提问。included_in_disclosed_cost独立表示是否纳入明示的年化合计，不等同于已包含在还款额。不确定填null。多材料同一费用合并，不同收费不合并。
 disclosure.present表示是否提供明示表。quoted_method仅明确标注时用nominal/effective/simple/xirr，否则unknown；quoted_apr百分比规范为小数。items_complete仅核对本金、费用名称、收取方式、标准和主体等必要列项，明确列项不完整才填false；合同另有费用未列入明示表应体现在该费用的in_disclosure，不直接断言必要列项缺失。未上传、无法找到字段、材料不完整或仅留空但无法确认要求是否适用时填null。contingent_disclosed表示或有费用披露情况：原文明确披露逾期、罚息、违约金等具体收费条款时引用原文；不能仅因未看到某个关键词就填false，也不能仅凭出现一个关键词断言完整披露，无法判断填null。in_disclosure必须对照提供的完整明示表，不能因为未上传就填false。
 funds_to为borrower/training_provider/third_party/unknown；marketing_phrases仅摘录确有的话术。
-每个关键金额、期数、利率、收费主体、学生身份、产品属性、明示表和或有费用披露判断应带evidence，field使用facts内路径如loan.principal或fees[0].amount。quote必须逐字存在于指定document_id和page的原文，不要用省略号或改写。id唯一。跨文档冲突写conflicts:{field,description,evidence_ids}，对应事实填null/unknown等用户确认。questions仅问用户能回答的事实。没有证据就保留未知，不要为了填满JSON猜测。`;
+每个关键金额、期数、利率、收费主体、学生身份、产品属性、明示表和或有费用披露判断应带evidence，field使用facts内路径如loan.principal或fees[0].amount。quote必须逐字存在于指定document_id和page的原文，不要用省略号或改写。若某页附带tables（从原页还原的Markdown表格），请借助tables核对费用、金额、期数与表头的行列对应关系，避免串行串列；evidence.quote仍优先逐字摘录该页原文内容，不得只摘录表格分隔线。id唯一。跨文档冲突写conflicts:{field,description,evidence_ids}，对应事实填null/unknown等用户确认。questions仅问用户能回答的事实。没有证据就保留未知，不要为了填满JSON猜测。`;
     const inclusionInstruction = `\n费用included_in_cashflows表示费用是否已经反映在本次选用的loan.disbursed、loan.period_payment或repayments金额内，而不是是否同日、同渠道、一起收取。“与每期本息一并扣划”“统一代扣”本身不能证明已经包含；若只写每期本息及另外列出的费用，不能据此填true。true必须有fees[i].included_in_cashflows逐字证据，摘录应同时包含该费用名称、费用金额、实际选用的含费还款总额或扣费后的净到账金额以及明确包含/扣除关系。每期本息913.69元加管理费120元、保障费88元与每期含费合计1121.69元是不同金额；这些仅为说明，不是本案事实，不能照抄。若选择1121.69元且原文明示其含上述费用才可以填true；明确在913.69元之外另收才填false。放款时扣费只有在选用实际扣费后到账净额时才填true，不能对未扣费本金金额填true。明示年化已经包含费用不等于现金流金额已经包含。原文无法证明、金额不匹配或有冲突时填null并提问，不要猜false。即使included_in_cashflows尚不确定，也要为此字段摘录完整费用条款及同段到账/还款金额，保留另收、包含或一并扣划的上下文，供确定性预填规则核对。loan.repay_method、loan.periods_per_year、loan.term_periods、loan.nominal_apr分别提供原文依据（例如等额本息、按月、期数、合同月/年利率），没有原文不要补造；不要自行计算本息来代替证据。`;
     const content = JSON.stringify({ context: context ?? {}, materials });
     const retryBudget = { remaining: 1 };

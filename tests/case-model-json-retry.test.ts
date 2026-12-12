@@ -209,3 +209,36 @@ test('an unmatched quotation may be repaired once and still needs to match the s
   await assert.rejects(stillWrong.model.extract(context, undefined, new AbortController().signal, () => {}), { code: 'UNSUPPORTED_EVIDENCE' });
   assert.equal(stillWrong.callCount(), 2);
 });
+
+test('table markdown quote grounds against original page text and rejects altered numbers or separator lines', async () => {
+  const material = {
+    id: 'doc',
+    role: 'disclosure' as const,
+    pages: [{
+      page: 1,
+      text: '费用项目\n收取标准\n收取方式\n平台服务费\n每期50元\n按月另收',
+      tables: ['| 费用项目 | 收取标准 | 收取方式 |\n| --- | --- | --- |\n| 平台服务费 | 每期50元 | 按月另收 |'],
+    }],
+  };
+  const payload = (quote: string) => JSON.stringify({
+    facts: {
+      fees: [{ id: 'f1', name: '平台服务费', amount: '50', timing: 'per_period', contingent: false }],
+    },
+    evidence: [
+      { id: 'e1', field: 'fees[0].amount', document_id: 'doc', page: 1, quote },
+    ],
+    questions: [],
+    conflicts: [],
+  });
+
+  const valid = modelWith(() => responseStream(payload('| 平台服务费 | 每期50元 | 按月另收 |')));
+  const result = await valid.model.extract([material], undefined, new AbortController().signal, () => {});
+  assert.equal(valid.callCount(), 1);
+  assert.equal(result.evidence[0]?.quote, '平台服务费\n每期50元\n按月另收');
+
+  const altered = modelWith(() => responseStream(payload('| 平台服务费 | 每期55元 | 按月另收 |')));
+  await assert.rejects(altered.model.extract([material], undefined, new AbortController().signal, () => {}), { code: 'UNSUPPORTED_EVIDENCE' });
+
+  const separator = modelWith(() => responseStream(payload('| --- | --- | --- |')));
+  await assert.rejects(separator.model.extract([material], undefined, new AbortController().signal, () => {}), { code: 'UNSUPPORTED_EVIDENCE' });
+});
