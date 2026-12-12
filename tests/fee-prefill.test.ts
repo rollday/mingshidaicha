@@ -309,6 +309,66 @@ test('the S2 clause "每期在上述X元还本息之外另向平台支付" prefi
   assert.equal(result[0]?.treatment, 'separate_charge');
 });
 
+test('disclosure-only negations never veto verified cashflow prefills while real cashflow negations still block', () => {
+  const facts = caseFactsSchema.parse({
+    loan: { principal: '10000', disbursed: '10000', term_periods: 12, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '888.49', nominal_apr: '0.12' },
+    fees: [{ id: 's2', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+  });
+  const s2Paragraph = '借款合同第七条：每期在上述888.49元还本息之外，另向某平台支付服务费50元。该服务费未列入明示表，也未计入明示的年化合计。此为正常履约收费。';
+  const s2Single = inferFeePrefills(facts, [evidence('fees[0].included_in_cashflows', s2Paragraph, 'e1')], []);
+  assert.equal(s2Single.length, 1);
+  assert.equal(s2Single[0]?.value, false);
+  assert.equal(s2Single[0]?.treatment, 'separate_charge');
+  assert.equal(s2Single[0]?.rule_id, 'N_SEPARATE_NAMED');
+
+  const s2Split = inferFeePrefills(facts, [
+    evidence('fees[0].included_in_cashflows', '借款合同第七条：每期在上述888.49元还本息之外，另向某平台支付服务费50元。', 'e1'),
+    evidence('fees[0].in_disclosure', '该服务费未列入明示表，也未计入明示的年化合计。', 'e2'),
+    evidence('fees[0].included_in_disclosed_cost', '该服务费未列入明示表，也未计入明示的年化合计。', 'e3'),
+  ], []);
+  assert.equal(s2Split.length, 1);
+  assert.equal(s2Split[0]?.value, false);
+  assert.equal(s2Split[0]?.rule_id, 'N_SEPARATE_NAMED');
+
+  const includedFacts = structuredClone(facts);
+  includedFacts.loan.period_payment = '938.49';
+  const includedPrefill = inferFeePrefills(includedFacts, [
+    evidence('fees[0].included_in_cashflows', '每期还款总额938.49元（含每期服务费50元），该服务费未列入明示表，也未计入明示的年化合计。', 'inc'),
+  ], []);
+  assert.equal(includedPrefill.length, 1);
+  assert.equal(includedPrefill[0]?.value, true);
+  assert.equal(includedPrefill[0]?.treatment, 'in_period_payment');
+
+  const adversarialFacts = caseFactsSchema.parse({
+    loan: { principal: '24000', disbursed: '24000', term_periods: 24, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '1121.69', nominal_apr: '0' },
+    fees: [{ id: 'adv', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+  });
+  assert.deepEqual(inferFeePrefills(adversarialFacts, [
+    evidence('fees[0].included_in_cashflows', '每期还款总额1121.69元（含服务费50元），未包含在还款额中，也未列入明示表。', 'adv'),
+  ], []), []);
+
+  const a1Facts = caseFactsSchema.parse({
+    loan: { principal: '10000', disbursed: '10000', term_periods: 12, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '888.49', nominal_apr: '0.12' },
+    fees: [{ id: 'a1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+  });
+  const a1Proof = [
+    evidence('loan.principal', '贷款本金10000元'),
+    evidence('loan.period_payment', '每期还本息888.49元'),
+    evidence('loan.term_periods', '共12期'),
+    evidence('loan.periods_per_year', '按月等额本息还款'),
+    evidence('loan.repay_method', '按月等额本息还款'),
+    evidence('loan.nominal_apr', '名义年化12%'),
+    evidence('fees[0].amount', '每期收取服务费50元，该服务费未列入明示表，也未计入明示的年化合计。'),
+  ];
+  const a1Result = inferFeePrefills(a1Facts, a1Proof, []);
+  assert.equal(a1Result.length, 1);
+  assert.equal(a1Result[0]?.value, false);
+  assert.equal(a1Result[0]?.rule_id, 'A1_VERIFIED_ANNUITY');
+});
+
 test('real contract wordings — 人民币 net receipt, 借款金额, 应偿还本息合计 and 收费标准的每期人民币 — bind exactly', () => {
   const net = caseFactsSchema.parse({
     loan: { principal: '20000', disbursed: '18871', term_periods: 24, periods_per_year: 12,
