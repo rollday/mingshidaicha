@@ -40,7 +40,8 @@ export function evaluatedMethodNames(
   comparison?: AprComparison,
   rates?: { nominal_apr?: string | null; effective_apr?: string | null; simple_apr?: string | null; xirr_apr?: string | null },
 ): string[] {
-  const recorded = (comparison?.evaluated_methods ?? []).filter(key => key in APR_METHOD_NAMES);
+  // 'unknown' 只在文案表里占位，不能算作“已重算的口径”。
+  const recorded = (comparison?.evaluated_methods ?? []).filter(key => key !== 'unknown' && key in APR_METHOD_NAMES);
   if (recorded.length) return recorded.map(key => APR_METHOD_NAMES[key]!);
   if (!rates) return [];
   return ([['nominal_apr', 'nominal'], ['effective_apr', 'effective'], ['simple_apr', 'simple'], ['xirr_apr', 'xirr']] as const)
