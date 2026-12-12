@@ -26,27 +26,39 @@ function foldWithMap(value: string): { folded: string; map: number[] } {
   for (let index = 0; index < value.length; index++) {
     const char = value[index]!;
     if (/\s/.test(char)) continue;
+    // PDF 表格相邻格常由换行分开。保留数字间的边界，防止 1 和 50 被拼成 150。
+    const previous = map.at(-1);
+    if (previous !== undefined && previous < index - 1 && /[0-9０-９]/.test(value[previous]!) && /[0-9０-９]/.test(char)) {
+      folded += ' ';
+      map.push(index - 1);
+    }
     folded += foldChar(char);
     map.push(index);
   }
   return { folded, map };
 }
 
+// 引文的起止位置不能落在数字内部，例如不能从 150 元截出 50 元。
+function quoteIndex(source: string, target: string): number {
+  const digit = (index: number) => /[0-9０-９]/.test(source[index] ?? '');
+  const separator = (index: number) => /[.,．，]/.test(source[index] ?? '');
+  for (let i = source.indexOf(target); i >= 0; i = source.indexOf(target, i + 1)) {
+    const end = i + target.length;
+    if (digit(i) && (digit(i - 1) || (separator(i - 1) && digit(i - 2)))) continue;
+    if (digit(end - 1) && (digit(end) || (separator(end) && digit(end + 1)))) continue;
+    return i;
+  }
+  return -1;
+}
+
 export function locateQuote(source: string, quote: string): string | null {
-  if (source.includes(quote)) return quote;
-  // Layout changes can insert spaces/newlines. Match the same characters and restore the exact source span.
-  let compact = '';
-  const offsets: number[] = [];
-  for (let i = 0; i < source.length; i++) if (!/\s/.test(source[i]!)) { compact += source[i]; offsets.push(i); }
-  const target = quote.replace(/\s/g, '');
-  if (!target) return null;
-  const index = compact.indexOf(target);
-  if (index >= 0) return source.slice(offsets[index]!, offsets[index + target.length - 1]! + 1);
-  // 模型常把全角标点写成半角：再折一层标点后匹配，切回去仍用原文，不把归一化文本交给用户。
+  if (!quote.trim()) return null;
+  if (quoteIndex(source, quote) >= 0) return quote;
+  // 忽略排版空白和全半角差异，始终返回对应的原文。
   const foldedSource = foldWithMap(source);
   const foldedQuote = foldWithMap(quote).folded;
   if (!foldedQuote) return null;
-  const foldedIndex = foldedSource.folded.indexOf(foldedQuote);
+  const foldedIndex = quoteIndex(foldedSource.folded, foldedQuote);
   if (foldedIndex < 0) return null;
   return source.slice(foldedSource.map[foldedIndex]!, foldedSource.map[foldedIndex + foldedQuote.length - 1]! + 1);
 }
@@ -55,22 +67,19 @@ function locatePageQuote(page: SourceMaterial['pages'][number], quote: string): 
   const direct = locateQuote(page.text, quote);
   if (direct) return direct;
   if (!page.tables?.length) return null;
-  if (quote.includes('|')) {
-    const stripped = quote
+  for (const table of page.tables) {
+    // 先在表格里按原列匹配，不能先去掉分隔符再到整页中凑数字。
+    const matched = locateQuote(table, quote);
+    if (!matched || !/[\p{L}\p{N}]/u.test(matched)) continue;
+    if (!matched.includes('|')) return matched;
+    const stripped = matched
       .split(/\r?\n/)
       .filter(line => !/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(line))
-      .map(line => line.replace(/\\\|/g, '|').replace(/\|/g, ' '))
+      .map(line => line.replace(/(?<!\\)\|/g, ' ').replace(/\\\|/g, '|'))
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim();
-    if (/[\p{L}\p{N}]/u.test(stripped)) {
-      const matched = locateQuote(page.text, stripped);
-      if (matched) return matched;
-    }
-  }
-  for (const table of page.tables) {
-    const matched = locateQuote(table, quote);
-    if (matched && /[\p{L}\p{N}]/u.test(matched)) return matched;
+    return locateQuote(page.text, stripped) ?? matched;
   }
   return null;
 }
@@ -82,7 +91,11 @@ function verifyExtractionEvidence(output: CaseExtraction, materials: SourceMater
     ids.add(evidence.id);
     const source = materials.find(m => m.id === evidence.document_id);
     const pages = evidence.page === null ? source?.pages : source?.pages.filter(p => p.page === evidence.page);
-    const matched = pages?.map(p => locatePageQuote(p, evidence.quote)).find(q => q !== null);
+    let matched: string | null = null;
+    for (const page of pages ?? []) {
+      matched = locatePageQuote(page, evidence.quote);
+      if (matched) break;
+    }
     if (!matched) throw new AppError('UNSUPPORTED_EVIDENCE', '抽取结果包含无法在对应材料中找到的摘录。', 502,
       { evidence_id: evidence.id, field: evidence.field, document_id: evidence.document_id, page: evidence.page });
     evidence.quote = matched;
@@ -97,6 +110,27 @@ function verifyExtractionEvidence(output: CaseExtraction, materials: SourceMater
 const RETRY_BASE_MS = 250;
 /** 网关抖动通常持续 1–2 秒：瞬态错误单独退避两次，不占用结构纠错预算。 */
 const TRANSIENT_DELAYS_MS = [600, 1500];
+
+/** 只允许移除代码围栏、尾逗号或补引号转义。补写缺失内容和拼接字符串都必须重试。 */
+function parseModelJson(text: string): unknown {
+  try { return JSON.parse(text); } catch {
+    const invalid = new AppError('MODEL_INVALID_JSON', '模型返回无效 JSON。', 502);
+    const trimmed = text.trim();
+    const original = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed)?.[1]?.trim() ?? trimmed;
+    if (!original.startsWith('{') || !original.endsWith('}')) throw invalid;
+    try {
+      const repaired = jsonrepair(original);
+      let cursor = 0;
+      for (let i = 0; i < repaired.length; i++) {
+        if (original[cursor] === ',' && repaired[i] !== ',' && /^\s*[\]}]/.test(original.slice(cursor + 1))) cursor++;
+        if (original[cursor] === '"' && repaired[i] === '\\' && repaired[i + 1] === '"') i++;
+        if (original[cursor++] !== repaired[i]) throw invalid;
+      }
+      if (cursor !== original.length) throw invalid;
+      return JSON.parse(repaired);
+    } catch { throw invalid; }
+  }
+}
 
 export class CaseModel {
   settings: Config;  client?: OpenAI;
@@ -132,15 +166,7 @@ export class CaseModel {
           }
         }
         if (finish !== 'stop') throw new AppError('MODEL_INCOMPLETE', '模型输出未完成，请重试。', 502, { finish_reason: finish, received_characters: text.length });
-        try { return JSON.parse(text); } catch {
-          // 代码块围栏、尾逗号、漏转义引号这类本地可修的脏输出，先就地修，避免白白吃一次 15 秒重试。
-          if (!text.includes('{')) throw new AppError('MODEL_INVALID_JSON', '模型返回无效 JSON。', 502);
-          try {
-            const repaired: unknown = JSON.parse(jsonrepair(text));
-            if (!repaired || typeof repaired !== 'object' || Array.isArray(repaired)) throw new Error('not an object');
-            return repaired;
-          } catch { throw new AppError('MODEL_INVALID_JSON', '模型返回无效 JSON。', 502); }
-        }
+        return parseModelJson(text);
       } catch (error) {
         if (signal.aborted) throw new AppError('TASK_CANCELLED', '任务已取消。', 499);
         if (error instanceof AppError) throw error;
@@ -223,7 +249,9 @@ funds_to为borrower/training_provider/third_party/unknown；marketing_phrases仅
     const check = (path: string, value: string | null, clear: () => void) => {
       if (value === null) return;
       const matches = output.evidence.filter(e => e.field.replace(/^facts\./, '') === path);
-      const valid = matches.some(e => e.quote.normalize('NFKC').replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g)?.some(n => normalize(n) === normalize(value)));
+      const valid = matches.some(e => e.quote.replace(/[！-～]/g, foldChar)
+        .match(/(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)
+        ?.some(n => normalize(n.replaceAll(',', '')) === normalize(value)));
       if (!valid) { clear(); output.questions.push({ field: path, question: '请核对该金额，抽取结果没有匹配的原文数字。' }); }
     };
     for (const key of ['principal', 'disbursed', 'period_payment'] as const) check(`loan.${key}`, output.facts.loan[key], () => { output.facts.loan[key] = null; });
@@ -294,7 +322,11 @@ funds_to为borrower/training_provider/third_party/unknown；marketing_phrases仅
       parts.push({ type: 'image_url', image_url: { url: `data:${image.mime ?? 'image/png'};base64,${image.data}` } });
     }
     // 页号写成字符串、附带无害多余字段都算可救；缺页或页号不对再给一次明确纠错机会。
-    const schema = z.object({ pages: z.array(z.object({ page: z.coerce.number().int().positive(), text: z.string().max(100000) }).passthrough()).max(8) }).passthrough();
+    const pageNumber = z.preprocess(
+      value => typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value,
+      z.number().int().positive(),
+    );
+    const schema = z.object({ pages: z.array(z.object({ page: pageNumber, text: z.string().max(100000) })).max(8) });
     const expected = images.map(image => image.page);
     const retryBudget = { remaining: 1 };
     let repair = '';

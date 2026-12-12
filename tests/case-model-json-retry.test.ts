@@ -41,6 +41,17 @@ test('locally repairable JSON is fixed before spending a retry', async () => {
   assert.equal(fixture.callCount(), 1);
 });
 
+test('local JSON repair only fixes formatting, never completes or joins amounts', async () => {
+  const quoted = modelWith(() => responseStream('{"text":"合同"增信"费","fees":[50, ],}'));
+  assert.deepEqual(await json(quoted.model), { text: '合同"增信"费', fees: [50] });
+  assert.equal(quoted.callCount(), 1);
+  for (const broken of ['{"pages":[{"page":1,"text":"借款金额100', '{"amount":"1" + "50"}', '{"amount":}']) {
+    const fixture = modelWith(call => responseStream(call === 1 ? broken : '{"amount":"50"}'));
+    assert.deepEqual(await json(fixture.model), { amount: '50' });
+    assert.equal(fixture.callCount(), 2);
+  }
+});
+
 test('accepts valid JSON from the first model response without retrying', async () => {
   const fixture = modelWith(() => responseStream('{"ok":true}'));
 
@@ -160,6 +171,17 @@ test('transcribe spends one retry on a missing page and then succeeds', async ()
   assert.equal(fixture.callCount(), 2);
 });
 
+test('transcription never treats booleans, arrays or exponents as page numbers', async () => {
+  for (const page of [true, [1], '1e0']) {
+    const fixture = modelWith(call => responseStream(JSON.stringify({
+      pages: [call === 1 ? { page, text: '错页' } : { page: '1', text: '已核对' }],
+    })));
+    const result = await fixture.model.transcribe([{ page: 1, data: 'AAAA' }], new AbortController().signal, () => {});
+    assert.deepEqual(result, [{ page: 1, text: '已核对' }]);
+    assert.equal(fixture.callCount(), 2);
+  }
+});
+
 test('transcribe reports VISION_INVALID when the retry still misses a page', async () => {
   const fixture = modelWith(() => responseStream(JSON.stringify({ pages: [{ page: 1, text: '第一页' }] })));
   await assert.rejects(fixture.model.transcribe([{ page: 1, data: 'AAAA' }, { page: 2, data: 'BBBB' }], new AbortController().signal, () => {}), { code: 'VISION_INVALID' });
@@ -241,4 +263,23 @@ test('table markdown quote grounds against original page text and rejects altere
 
   const separator = modelWith(() => responseStream(payload('| --- | --- | --- |')));
   await assert.rejects(separator.model.extract([material], undefined, new AbortController().signal, () => {}), { code: 'UNSUPPORTED_EVIDENCE' });
+});
+
+test('adjacent PDF cells for period 1 and fee 50 cannot become a fee of 150', async () => {
+  const row = '| 服务费 | 1 | 50 |';
+  const page = { page: 1, text: '项目\n期数\n金额\n服务费\n1\n50', tables: ['| 项目 | 期数 | 金额 |\n| --- | --- | --- |\n' + row] };
+  const extract = (quote: string, amount: string) => {
+    const fixture = modelWith(() => responseStream(JSON.stringify({
+      facts: { fees: [{ id: 'a', name: '服务费', amount }] },
+      evidence: [{ id: 'e', field: 'fees[0].amount', document_id: 'd', page: 1, quote }],
+      questions: [], conflicts: [],
+    })));
+    return fixture.model.extract([{ id: 'd', role: 'contract', pages: [page] }], undefined, new AbortController().signal, () => {});
+  };
+  const correct = await extract(row, '50');
+  assert.equal(correct.facts.fees[0]?.amount, '50');
+  assert.equal(correct.evidence[0]?.quote, '服务费\n1\n50');
+  assert.equal((await extract(row, '150')).facts.fees[0]?.amount, null);
+  await assert.rejects(extract('| 服务费 | 150 |', '150'), { code: 'UNSUPPORTED_EVIDENCE' });
+  await assert.rejects(extract('服务费150', '150'), { code: 'UNSUPPORTED_EVIDENCE' });
 });

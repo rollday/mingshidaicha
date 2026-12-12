@@ -239,7 +239,19 @@ export class CaseWorkflow {
         log('read_images', 'warning', omittedVisualPagesNotice([coverage])[0]!, { document_id: item.document_id });
       }
       if (command.text?.trim()) materials.push({ id: 'text', role: 'other', pages: [{ page: 1, text: command.text }] });
-      if (materials.reduce((n, m) => n + m.pages.reduce((a, p) => a + p.text.length, 0), 0) > 200000) throw new AppError('DOCUMENT_TOO_LONG', '合并后的材料过长，请拆分。', 413);
+      // 先保留全部原文，剩余空间才用于整张辅助表。不要截断表格或挤掉后续材料。
+      const pages = materials.flatMap(material => material.pages);
+      let remaining = 200000 - pages.reduce((n, page) => n + page.text.length, 0);
+      if (remaining < 0) throw new AppError('DOCUMENT_TOO_LONG', '合并后的材料过长，请拆分。', 413);
+      for (const page of pages) {
+        if (!page.tables) continue;
+        page.tables = page.tables.filter(table => {
+          if (table.length > remaining) return false;
+          remaining -= table.length;
+          return true;
+        });
+        if (!page.tables.length) delete page.tables;
+      }
       checkpoint();
       emit('task.progress', { stage: command.manual_facts ? 'prepare_review' : 'extract_case' });
       const extraction: CaseExtraction = command.manual_facts ? { facts: command.manual_facts, evidence: [], questions: [], conflicts: [] }

@@ -35,10 +35,14 @@ function numberKey(value: string): string {
   return normalizedFraction ? `${normalizedWhole}.${normalizedFraction}` : normalizedWhole;
 }
 
+// 数值与单位一并核对。容差 0.5 个百分点不能用来证明收了 0.5 元或利率为 0.5%。
+const quantity = /(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(个百分点|万元|元|期|%|项|处)?/g;
 function allowedNumbers(values: Record<string, string>): Set<string> {
   const numbers = new Set<string>();
   for (const value of Object.values(values)) {
-    for (const match of value.normalize('NFKC').match(/\d+(?:\.\d+)?/g) ?? []) numbers.add(numberKey(match));
+    for (const [, amount, unit = ''] of value.normalize('NFKC').matchAll(quantity)) {
+      numbers.add(numberKey(amount!) + unit);
+    }
   }
   return numbers;
 }
@@ -52,8 +56,8 @@ function tidySummary(summary: string): string {
 
 function validateNarrativeText(text: string, values: Record<string, string>, allowed: Set<string>, field: string): string {
   const stripped = text.replace(/\{\{([\w.]+)\}\}/g, (_match, key: string) => {
-    if (!(key in values)) throw new AppError('REPORT_UNKNOWN_VALUE', '报告引用了不存在的计算字段。', 502);
-    return '';
+    if (!Object.hasOwn(values, key)) throw new AppError('REPORT_UNKNOWN_VALUE', '报告引用了不存在的计算字段。', 502);
+    return ' ';
   });
   if (/[{}]/.test(stripped)) throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含不完整的数值占位符。`, 502);
   if (/https?:\/\//i.test(stripped)) throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含链接，报告不允许自行引用来源。`, 502);
@@ -62,14 +66,20 @@ function validateNarrativeText(text: string, values: Record<string, string>, all
   }
   const absoluteClaim = stripped.match(/完全合规|没有风险|不存在风险|已核实资质|违法|应当退费/);
   if (absoluteClaim) throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含未经许可的定性词语“${absoluteClaim[0]}”。`, 502);
-  for (const match of stripped.normalize('NFKC').match(/\d+(?:\.\d+)?/g) ?? []) {
-    if (!allowed.has(numberKey(match))) {
-      throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含未经许可的数字 ${match}；请改用 allowed_tokens 中的占位符。`, 502);
+  for (const [, amount, unit = ''] of stripped.normalize('NFKC').matchAll(quantity)) {
+    if (!allowed.has(numberKey(amount!) + unit)) {
+      throw new AppError('REPORT_UNSUPPORTED_CLAIM', `${field}包含未经许可的数字 ${amount}${unit}，请改用 allowed_tokens 中的占位符。`, 502);
     }
   }
-  return text.replace(/\{\{([\w.]+)\}\}([ \t]*(?:个百分点|元|期|%|％))?/g, (_match, key: string, suffix?: string) => {
+  return text.replace(/\{\{([\w.]+)\}\}([ \t]*(?:个百分点|万元|元|期|%|％|项|处))?/g, (_match, key: string, suffix?: string) => {
     const value = values[key]!;
-    return value + (suffix && !value.endsWith(suffix.trim().normalize('NFKC')) ? suffix : '');
+    if (!suffix) return value;
+    const unit = value.match(/(?:个百分点|万元|元|期|%|项|处)$/)?.[0];
+    if (!unit) return value + suffix;
+    if (unit !== suffix.trim().normalize('NFKC')) {
+      throw new AppError('REPORT_UNSUPPORTED_CLAIM', field + '使用了与数值不符的单位，请直接使用占位符。', 502);
+    }
+    return value;
   });
 }
 

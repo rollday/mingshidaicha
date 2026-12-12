@@ -33,12 +33,12 @@ export default function ReportPending({ state, onCancel }: { state: CaseState; o
       </ol>
       {showDraft && draft ? (
         <div role="status" aria-live="polite" className="mt-5 rounded-lg border border-amber-line/50 bg-amber-bg/40 p-4">
-          <p className="text-xs font-medium text-amber">{draft.status === 'retrying' ? '正在复核并重写报告概要…' : '报告概要已先到一步'}</p>
+          <p className="text-xs font-medium text-amber">{draft.status === 'retrying' ? '正在复核并重写报告概要…' : '报告草稿'}</p>
           {draft.status === 'retrying' ? null : summary ? (
             <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-soft">{summary.text}</p>
-          ) : <p className="mt-2 text-sm text-mute">概要内容正在到达。</p>}
-          {findings > 0 ? <p className="mt-2 text-2xs text-mute">已核对 {findings} 条检查发现，完整报告还在生成。</p> : null}
-          <p className="mt-2 text-2xs text-mute">实时草稿 · 校验完成后将自动展示完整报告</p>
+          ) : null}
+          {findings > 0 ? <p className="mt-2 text-2xs text-mute">正在整理 {findings} 条核查结果。</p> : null}
+          <p className="mt-2 text-2xs text-mute">内容还在核对，完成后会自动显示正式报告。</p>
         </div>
       ) : null}
       <div className="mt-6">

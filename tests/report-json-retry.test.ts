@@ -83,6 +83,20 @@ test('approved tolerance, fee totals, counts and APR corrections are not treated
   assert.equal(report.conclusion.summary, summary);
 });
 
+test('new count and tolerance values cannot authorize amounts or rates in drafts or reports', async () => {
+  const writing = (summary: string) => JSON.stringify({ summary, findings: [], actions: [], limitations: ['请核对材料'] });
+  const valid = '共核实 {{counts.confirmed_issues}} 项，比较容差 {{calc.tolerance_pp}} 个百分点。';
+  for (const invalid of ['你一共要还 0.50 元。', '利率是0.50%。', '借款共12元。', '本次收取{{calc.tolerance_pp}}元。', '共收{{fees.count}}元。']) {
+    const fixture = mockModel([writing(invalid), writing(valid)]);
+    const drafts: string[] = [];
+    const report = await generateReport(fixture.model, calculatedInput(), new AbortController().signal, () => {},
+      draft => { if (draft.attempt === 1) drafts.push(...draft.sections.map(section => section.text)); });
+    assert.equal(fixture.calls(), 2, invalid);
+    assert.equal(report.narrative.summary, '共核实 0项，比较容差 0.50个百分点。');
+    assert.ok(!drafts.some(text => /要还|利率|借款|收取|共收/.test(text)), invalid);
+  }
+});
+
 test('a fee without a disclosed total exposes no total token and never renders an unknown amount', async () => {
   const original = calculatedInput();
   const fixture = mockModel(Array(2).fill('{"summary":"本次费用合计为 {{fee_totals.1.total}}。","findings":[],"actions":[],"limitations":["资料有限"]}'));

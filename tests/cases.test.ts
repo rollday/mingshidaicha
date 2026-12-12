@@ -136,6 +136,10 @@ test('quote matching tolerates half-width punctuation but still returns the full
   // 模型常把全角标点写成半角：能配上，但必须还原成原文的标点。
   assert.equal(locateQuote(source, '借款本金:10,000元(共12期),年化12%'), source);
   assert.equal(locateQuote(source, '借款本金:10,001元(共12期),年化12%'), null);
+  assert.equal(locateQuote('服务费150元', '50元'), null);
+  assert.equal(locateQuote('服务费1.50元', '50元'), null);
+  assert.equal(locateQuote('服务费150元，管理费50元', '50元'), '50元');
+  assert.equal(locateQuote('服务费１，１５０元', '150元'), null);
 });
 
 test('report accepts approved correction values directly and can also render correction placeholders', async () => {
@@ -297,4 +301,14 @@ test('case.start forwards restored Markdown tables to the model while keeping la
 
   assert.ok(Array.isArray(parsedEvent?.pages?.[0]?.blocks));
   assert.ok(Array.isArray(parsedEvent?.pages?.[0]?.words));
+
+  // 重建表格只是辅助信息，不能挤掉原文，也不能让合并后的材料突破 20 万字。
+  const text = '文'.repeat(200000 - modelPage.text.length);
+  await workflow.execute(
+    commandSchema.parse({ type: 'case.start', request_id: 'b', text, documents: [{ document_id: docId, role: 'disclosure' }] }) as any,
+    signal, () => {}, id => id === docId ? { path: pdf, mime: 'application/pdf' } : undefined,
+  );
+  assert.equal(seenMaterials[0].pages[0].text, modelPage.text);
+  assert.equal(seenMaterials[1].pages[0].text, text);
+  assert.equal(seenMaterials[0].pages[0].tables, undefined);
 });
