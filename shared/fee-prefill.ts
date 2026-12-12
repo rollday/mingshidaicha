@@ -26,6 +26,8 @@ const unsafeQuote = (text: string) => text.split(/[。；;\n]/).some(clause => {
   // 示意" tail, makes the quotation illustrative rather than contractual.
   return exampleMark.test(clause) && (/\d/.test(clause) || clause.trim().length <= 12);
 });
+// "未列入明示表 / 未计入明示的年化合计" 只描述披露口径，不否定现金流归属；禁止跨逗号匹配，避免吞掉真正的还款额否定。
+const disclosedCostNegation = /(?:不|未|尚未|并未|没有|并非|不是)[^,，。；;]{0,8}(?:列入|包含|包括|含|计入|纳入)(?:在)?(?:综合(?:融资|资金)?成本(?:明示表|年化(?:合计|率)?)?|明示表|明示(?:的)?(?:年化|综合(?:融资|资金)?成本)(?:合计|率)?|披露(?:的)?(?:年化|综合(?:融资|资金)?成本)(?:合计|率)?)/g;
 // The browser calls this while fields are being edited, before schema parsing.
 function validNumbers(facts: CaseFacts): boolean {
   const money = (n: unknown) => n === null || (typeof n === 'string' && n.length <= 80 && /^\d+(?:\.\d+)?$/.test(n));
@@ -212,8 +214,8 @@ function arithmeticEvidence(facts: CaseFacts, evidence: Evidence[]): Evidence[] 
     boundNumberEvidence(evidence, 'loan.period_payment', l.period_payment, total),
     boundNumberEvidence(evidence, 'loan.term_periods', String(l.term_periods),
       '(?:共|总计|合计|(?:借款|贷款)?期限(?:为|[:：])?|分期(?:为|[:：])?|^)' + num + '(?:期|个月)'),
-    affirmativeEvidence(evidence, 'loan.periods_per_year', /按月还款|每月还款|月度还款|每年12期|还款周期(?:为|[:：])?月/),
-    affirmativeEvidence(evidence, 'loan.repay_method', /(?:采用|还款方式(?:为|[:：])?|^)等额本息(?:还款|方式|法|$|[，,。；;])/),
+    affirmativeEvidence(evidence, 'loan.periods_per_year', /按月(?:等额本息)?还款|每月还款|月度还款|每年12期|还款周期(?:为|[:：])?月/),
+    affirmativeEvidence(evidence, 'loan.repay_method', /(?:采用|还款方式(?:为|[:：])?|按月|^)等额本息(?:还款|方式|法|$|[，,。；;])/),
     evidence.filter(e => path(e.field) === 'loan.nominal_apr')];
   if (groups[3]!.some(e => /每年(?!12期)\d+期|每周|按周|每季|按季|按年|每两个月/.test(clean(e.quote)))) return null;
   const rates = groups[5]!;
@@ -253,7 +255,8 @@ export function inferFeePrefills(facts: CaseFacts, evidence: Evidence[], conflic
     // Contingent-cost disclosure statements ("不含逾期罚息等或有成本") concern
     // other charges, not this confirmed normal fee's inclusion; they must not
     // veto its verified bindings.
-    const relevant = evidence.filter(e => (path(e.field).startsWith(prefix + '.') && path(e.field) !== prefix + '.contingent') ||
+    const ignoredFields = new Set([prefix + '.contingent', prefix + '.in_disclosure', prefix + '.included_in_disclosed_cost']);
+    const relevant = evidence.filter(e => (path(e.field).startsWith(prefix + '.') && !ignoredFields.has(path(e.field))) ||
       (loanFields.includes(path(e.field)) && clean(e.quote).includes(name)));
     if (!relevant.length || relevant.some(e => unsafeQuote(clean(e.quote)))) continue;
     const positive: { e: Evidence; amounts: string[] }[] = [], negative: Evidence[] = [];
@@ -290,7 +293,8 @@ export function inferFeePrefills(facts: CaseFacts, evidence: Evidence[], conflic
         .some(m => eq(m[1]!, selected) && contains(components(m[2]!), name, fee.amount!));
       const explicitExclusion = reverseExclusion || forwardExclusion;
       if (explicitExclusion) negative.push(e);
-      if (!explicitExclusion && /(?:不|未|尚未|并未|没有|并非|不是)[^。；;]{0,20}(?:包含|包括|含|扣除|扣减|计入|纳入)/.test(otherStatements)) contradictory = true;
+      const cashflowStatements = otherStatements.replace(disclosedCostNegation, '');
+      if (!explicitExclusion && /(?:不|未|尚未|并未|没有|并非|不是)[^。；;]{0,20}(?:包含|包括|含|扣除|扣减|计入|纳入)/.test(cashflowStatements)) contradictory = true;
       const totals = [...quote.matchAll(new RegExp(fee.timing === 'upfront' ? receipt : total, 'g'))];
       const canMentionBaseAndTotal = binding || separateFromBase || path(e.field) === 'loan.period_payment';
       if (totals.some(match => !eq(match[1]!, selected) && (!canMentionBaseAndTotal || !boundTotals.some(value => eq(value, match[1]!))))) {
@@ -350,7 +354,7 @@ export function inferFeePrefills(facts: CaseFacts, evidence: Evidence[], conflic
     } else if (!isUpfront && arithmetic && relevant.some(e => {
       const quote = clean(e.quote);
       return /每期|每月|按月/.test(quote) && [...quote.matchAll(new RegExp(feeToken, 'g'))].some(m => eq(m[1]!, fee.amount!));
-    }) && !relevant.some(e => /含|包括|计入|纳入|不收|免收|免除|减免|减收|补贴|返还|抵扣|折扣|优惠|取消|无需|无须|逾期|罚息|违约/.test(clean(e.quote))) && !eq(fee.amount, '0')) {
+    }) && !relevant.some(e => /含|包括|计入|纳入|不收|免收|免除|减免|减收|补贴|返还|抵扣|折扣|优惠|取消|无需|无须|逾期|罚息|违约/.test(clean(e.quote).replace(disclosedCostNegation, ''))) && !eq(fee.amount, '0')) {
       value = false; rule = 'A1_VERIFIED_ANNUITY'; used = [...arithmetic, ...relevant];
       reason = `独立核对本金、月度等额本息方式、期数及利率，按分取整的本息为${selected}元，与所填还款额相同；原文另列此项每期费用。`;
     } else continue;

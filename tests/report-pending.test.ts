@@ -69,3 +69,17 @@ test('等待页三步只由已推送的状态驱动，不新增请求', () => {
   assert.match(afterRules[1]!.detail, /已核对 2 项：已确认 1 项，待核实 1 项/);
   assert.match(afterRules[2]!.detail, /正在把结论写成看得懂的话/);
 });
+
+test('check_rules 阶段尚未收到 checked 时不误闪无法核算', () => {
+  const beforeChecked = pendingSteps('check_rules', null);
+  assert.equal(beforeChecked[0]!.done, true);
+  assert.doesNotMatch(beforeChecked[0]!.detail, /暂不足以完成成本核算/);
+  assert.match(beforeChecked[0]!.detail, /正在汇总结果/);
+
+  const checkedUnavailable = pendingSteps('check_rules', { calculation: null, rules: [rule('R03', 'triggered')] });
+  assert.equal(checkedUnavailable[0]!.done, true);
+  assert.match(checkedUnavailable[0]!.detail, /当前材料暂不足以完成成本核算/);
+
+  const movedToReportUnavailable = pendingSteps('write_report', null);
+  assert.match(movedToReportUnavailable[0]!.detail, /当前材料暂不足以完成成本核算/);
+});
