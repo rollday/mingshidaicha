@@ -5,9 +5,11 @@ import { activeStepIndex, pendingSteps } from '../lib/report-pending.ts';
 export default function ReportPending({ state, onCancel }: { state: CaseState; onCancel: () => void }) {
   const steps = pendingSteps(state.stage, state.checked);
   const activeIndex = activeStepIndex(steps);
-  const draft = state.draft && state.draft.status !== 'discarded' ? state.draft : null;
+  const draft = state.draft && state.draft.status !== 'discarded' && state.draft.status !== 'accepted' ? state.draft : null;
   const summary = draft?.sections.find(section => section.kind === 'summary');
   const findings = draft?.sections.filter(section => section.kind === 'finding').length ?? 0;
+  // 流刚开始或刚清空草稿时没有内容可秀：只有重写中或已有概要/发现才展示卡片，避免空态标题自相矛盾。
+  const showDraft = draft !== null && (draft.status === 'retrying' || Boolean(summary) || findings > 0);
   return (
     <section className="animate-rise">
       <h1 className="font-serif text-display font-bold">正在生成你的报告</h1>
@@ -29,7 +31,7 @@ export default function ReportPending({ state, onCancel }: { state: CaseState; o
           );
         })}
       </ol>
-      {draft ? (
+      {showDraft && draft ? (
         <div role="status" aria-live="polite" className="mt-5 rounded-lg border border-amber-line/50 bg-amber-bg/40 p-4">
           <p className="text-xs font-medium text-amber">{draft.status === 'retrying' ? '正在复核并重写报告概要…' : '报告概要已先到一步'}</p>
           {draft.status === 'retrying' ? null : summary ? (

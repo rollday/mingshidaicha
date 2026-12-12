@@ -35,6 +35,12 @@ function json(model: CaseModel, signal = new AbortController().signal) {
   return model.json('system', 'content', signal, () => {});
 }
 
+test('locally repairable JSON is fixed before spending a retry', async () => {
+  const fixture = modelWith(() => responseStream('```json\n{"ok": true,}\n```'));
+  assert.deepEqual(await json(fixture.model), { ok: true });
+  assert.equal(fixture.callCount(), 1);
+});
+
 test('accepts valid JSON from the first model response without retrying', async () => {
   const fixture = modelWith(() => responseStream('{"ok":true}'));
 

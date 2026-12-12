@@ -141,8 +141,10 @@ function tokens(input: ReportInput) {
     const tolerance = (input.calculation.input as { comparison_tolerance_pp?: string } | undefined)?.comparison_tolerance_pp ?? '0.5';
     result['calc.tolerance_pp'] = displayDecimal(tolerance, 2) + '个百分点';
     for (const [index, total] of (input.calculation.fee_totals ?? []).entries()) {
+      // 未载明金额的费用没有合计，不能渲染成“未知元”再被模型当数字引用。
+      if (total.total === null) continue;
       const position = input.facts.fees.findIndex(fee => fee.id === total.id);
-      if (position >= 0 && total.total !== null) result[`fees.${position}.total`] = displayDecimal(total.total) + '元';
+      if (position >= 0) result[`fees.${position}.total`] = displayDecimal(total.total) + '元';
       result[`fee_totals.${index}.total`] = displayDecimal(total.total) + '元';
     }
   }

@@ -170,14 +170,12 @@ export class CaseWorkflow {
             const group = batches.slice(index, index + VISUAL_CONCURRENCY);
             const results = await Promise.all(group.map(async pagesBatch => {
               const visual = await runPython(this.settings, 'prepare_visual', { path: stored.path, pages: pagesBatch, max_pages: pagesBatch.length, format: 'jpeg' }, signal) as { images: { page: number; data: string; mime?: string }[] };
-              return this.model.transcribe(visual.images, signal, progress('read_images'));
+              const pages = await this.model.transcribe(visual.images, signal, progress('read_images'));
+              // 每批转完立刻上报：2 批并发时先完成的批次不必等慢批次。
+              log('read_images', 'completed', `已完成第 ${formatPageRanges(pagesBatch)} 页图像识别（共 ${Math.min(visualPages.length, VISUAL_PAGE_LIMIT)} 页）`, { document_id: item.document_id });
+              return pages;
             }));
-            for (const [batchIndex, pages] of results.entries()) {
-              transcribed.push(...pages.map(page => ({ ...page, text: readableTranscription(page.text) })));
-              // 每一批转完就报一次，长扫描件不用等 3 批全跑完才有动静。
-              const batch = group[batchIndex]!;
-              log('read_images', 'completed', `已完成第 ${formatPageRanges(batch)} 页图像识别（共 ${Math.min(visualPages.length, VISUAL_PAGE_LIMIT)} 页）`, { document_id: item.document_id });
-            }
+            for (const pages of results) transcribed.push(...pages.map(page => ({ ...page, text: readableTranscription(page.text) })));
           }
           log('read_images','completed',`已从 ${transcribed.filter(page => page.text).length} 页图片中读出文字，金额仍需对照原图核对`,{document_id:item.document_id});
           const textPages = new Map(pages.map(p => [p.page, p]));

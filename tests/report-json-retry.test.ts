@@ -83,6 +83,40 @@ test('approved tolerance, fee totals, counts and APR corrections are not treated
   assert.equal(report.conclusion.summary, summary);
 });
 
+test('a fee without a disclosed total exposes no total token and never renders an unknown amount', async () => {
+  const original = calculatedInput();
+  const fixture = mockModel(Array(2).fill('{"summary":"本次费用合计为 {{fee_totals.1.total}}。","findings":[],"actions":[],"limitations":["资料有限"]}'));
+  const report = await generateReport(fixture.model, {
+    ...original,
+    facts: caseFactsSchema.parse({
+      loan: { principal: '1000', disbursed: '1000', term_periods: 12, period_payment: '100', start_date: '2026-09-01' },
+      fees: [{ id: 'f1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }, { id: 'f2', name: '担保费', amount: null, timing: 'per_period', contingent: false }],
+    }),
+    calculation: { ...original.calculation, fee_totals: [{ id: 'f1', name: '服务费', total: '600', contingent: false }, { id: 'f2', name: '担保费', total: null as unknown as string, contingent: false }] },
+  }, new AbortController().signal, () => {});
+  assert.equal(fixture.calls(), 2);
+  assert.equal(report.generation.mode, 'template');
+  assert.equal(report.generation.error_code, 'REPORT_UNKNOWN_VALUE');
+  assert.doesNotMatch(JSON.stringify(report), /未知元/);
+});
+
+test('a disclosed fee total still renders through its token', async () => {
+  const original = calculatedInput();
+  const summary = '本次费用合计为 {{fee_totals.0.total}}。';
+  const fixture = mockModel([JSON.stringify({ summary, findings: [], actions: [], limitations: ['资料有限'] })]);
+  const report = await generateReport(fixture.model, {
+    ...original,
+    facts: caseFactsSchema.parse({
+      loan: { principal: '1000', disbursed: '1000', term_periods: 12, period_payment: '100', start_date: '2026-09-01' },
+      fees: [{ id: 'f1', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+    }),
+    calculation: { ...original.calculation, fee_totals: [{ id: 'f1', name: '服务费', total: '600', contingent: false }] },
+  }, new AbortController().signal, () => {});
+  assert.equal(fixture.calls(), 1);
+  assert.equal(report.generation.mode, 'ai');
+  assert.equal(report.conclusion.summary, '本次费用合计为 600.00元。');
+});
+
 test('template fallback summary uses the concrete triggered-rule reason',async()=>{
   const model=new CaseModel({...config,apiKey:undefined});
   model.json=async()=>({summary:'包含非法数字99',findings:[],actions:[],limitations:['资料有限']});

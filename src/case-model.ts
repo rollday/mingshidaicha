@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { z } from 'zod';
+import { jsonrepair } from 'jsonrepair';
 import type { ChatCompletionContentPart, ChatCompletionCreateParamsStreaming } from 'openai/resources/chat/completions';
 import type { Config } from './config.ts';
 import { AppError } from './errors.ts';
@@ -107,7 +108,15 @@ export class CaseModel {
           }
         }
         if (finish !== 'stop') throw new AppError('MODEL_INCOMPLETE', '模型输出未完成，请重试。', 502, { finish_reason: finish, received_characters: text.length });
-        try { return JSON.parse(text); } catch { throw new AppError('MODEL_INVALID_JSON', '模型返回无效 JSON。', 502); }
+        try { return JSON.parse(text); } catch {
+          // 代码块围栏、尾逗号、漏转义引号这类本地可修的脏输出，先就地修，避免白白吃一次 15 秒重试。
+          if (!text.includes('{')) throw new AppError('MODEL_INVALID_JSON', '模型返回无效 JSON。', 502);
+          try {
+            const repaired: unknown = JSON.parse(jsonrepair(text));
+            if (!repaired || typeof repaired !== 'object' || Array.isArray(repaired)) throw new Error('not an object');
+            return repaired;
+          } catch { throw new AppError('MODEL_INVALID_JSON', '模型返回无效 JSON。', 502); }
+        }
       } catch (error) {
         if (signal.aborted) throw new AppError('TASK_CANCELLED', '任务已取消。', 499);
         if (error instanceof AppError) throw error;
