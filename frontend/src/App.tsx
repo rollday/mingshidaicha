@@ -1,17 +1,33 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import AppHeader from './components/AppHeader.tsx';
 import StepTrail from './components/StepTrail.tsx';
 import { Button, Card } from './components/base/index.tsx';
 import Upload from './pages/Upload.tsx';
-import Confirm from './pages/Confirm.tsx';
-import Report from './pages/Report.tsx';
-import DevPreview from './pages/DevPreview.tsx';
-import ProcessFold from './components/ProcessFold.tsx';
-import ProcessPanel from './components/ProcessPanel.tsx';
-import ReportPending from './pages/ReportPending.tsx';
 import { useCase } from './lib/use-case.ts';
 import { errorCopy } from './lib/error-copy.ts';
 import type { Mode } from './types/audit.ts';
+
+// 首屏只留上传页与试算滑块；确认页、报告页、等待页按需加载，
+// 不进 index.js，首页白屏那几秒不必下载用户可能根本走不到的代码。
+const Confirm = lazy(() => import('./pages/Confirm.tsx'));
+const Report = lazy(() => import('./pages/Report.tsx'));
+const ReportPending = lazy(() => import('./pages/ReportPending.tsx'));
+// 处理记录只在任务开始后出现，等真要用时再取。
+const ProcessFold = lazy(() => import('./components/ProcessFold.tsx'));
+const ProcessPanel = lazy(() => import('./components/ProcessPanel.tsx'));
+
+/** 分块加载时占位，避免整页空白；尺寸接近真实页面，加载完不跳。 */
+function ScreenSkeleton() {
+  return <div role="status" aria-live="polite" className="space-y-4">
+    <div className="h-4 w-32 animate-pulse rounded bg-line" />
+    <div className="rounded-lg border border-line bg-surface p-5">
+      <div className="h-5 w-2/3 animate-pulse rounded bg-line" />
+      <div className="mt-3 h-3 w-full animate-pulse rounded bg-line" />
+      <div className="mt-2 h-3 w-5/6 animate-pulse rounded bg-line" />
+    </div>
+    <p className="text-xs text-mute">正在加载这一页…</p>
+  </div>;
+}
 
 function Workflow() {
   const { state, client } = useCase();
@@ -37,13 +53,19 @@ function Workflow() {
       ? <p role="status" className="mb-3 text-2xs text-amber">{state.warning}</p>
       : <Card inset tone="amber" className="mb-5" role="status"><p className="text-sm">{state.warning}</p></Card>)}
     {!reportRunning && hasProcessContent && (state.screen !== 'report' || state.busy) &&
-      <ProcessFold key={state.screen + ':' + (state.startedAt ?? '')} state={state} onCancel={() => client.cancel()} />}
+      <Suspense fallback={<div className="mb-5 h-16 animate-pulse rounded-lg border border-line bg-surface" />}>
+        <ProcessFold key={state.screen + ':' + (state.startedAt ?? '')} state={state} onCancel={() => client.cancel()} />
+      </Suspense>}
     {state.screen === 'upload' && <Upload state={state} mode={mode} onStart={(files,text,purpose) => void client.start(files,text,student,purpose)} onManual={() => client.manual(student)} onCancel={() => client.cancel()} />}
-    {reportRunning && state.current && <ReportPending state={state} onCancel={() => client.cancel()} />}
-    {state.screen === 'confirm' && state.current && !reportRunning && <Confirm key={state.current.case_id + ':' + state.current.revision} current={state.current} parsed={state.parsed} busy={state.busy} stage={state.stage} onConfirm={(facts, prefillFeeIds) => client.confirm(facts, prefillFeeIds)} onReset={() => void client.reset()} onCancel={() => client.cancel()} loadPage={client.previewDocument} />}
-    {state.screen === 'report' && state.current?.report && <Report report={state.current.report} busy={state.busy} stage={state.stage} onBack={() => client.update({ screen: 'confirm', error: null })} onReset={() => void client.reset()} onRetry={() => client.retryReport()} onSearch={name=>client.searchLender(name)} onCancel={()=>client.cancel()} onReadOfficial={url=>client.readOfficial(url)} />}
-    {showingReport && !state.busy && hasProcessContent && <details className="mt-8 rounded-md border border-line bg-surface"><summary className="cursor-pointer px-5 py-4 text-sm font-medium">处理记录（{state.activities.length} 条）</summary><div className="px-4 pb-1"><ProcessPanel state={state} onCancel={()=>client.cancel()}/></div></details>}
+    <Suspense fallback={<ScreenSkeleton />}>
+      {reportRunning && state.current && <ReportPending state={state} onCancel={() => client.cancel()} />}
+      {state.screen === 'confirm' && state.current && !reportRunning && <Confirm key={state.current.case_id + ':' + state.current.revision} current={state.current} parsed={state.parsed} busy={state.busy} stage={state.stage} onConfirm={(facts, prefillFeeIds) => client.confirm(facts, prefillFeeIds)} onReset={() => void client.reset()} onCancel={() => client.cancel()} loadPage={client.previewDocument} />}
+      {state.screen === 'report' && state.current?.report && <Report report={state.current.report} busy={state.busy} stage={state.stage} onBack={() => client.update({ screen: 'confirm', error: null })} onReset={() => void client.reset()} onRetry={() => client.retryReport()} onSearch={name=>client.searchLender(name)} onCancel={()=>client.cancel()} onReadOfficial={url=>client.readOfficial(url)} />}
+    </Suspense>
+    {showingReport && !state.busy && hasProcessContent && <details className="mt-8 rounded-md border border-line bg-surface"><summary className="cursor-pointer px-5 py-4 text-sm font-medium">处理记录（{state.activities.length} 条）</summary><div className="px-4 pb-1"><Suspense fallback={<div className="my-3 h-16 animate-pulse rounded-md bg-canvas" />}><ProcessPanel state={state} onCancel={()=>client.cancel()}/></Suspense></div></details>}
     <footer className="mt-10 border-t border-line pt-5 text-xs text-mute">明示贷查 · 材料核对工具<span className="mx-2">/</span>基于现有材料与用户确认事实生成结果。</footer>
   </main></>;
 }
-export default function App() { return location.pathname === '/dev/components' ? <DevPreview /> : <Workflow />; }
+export default function App() {
+  return <Workflow />;
+}

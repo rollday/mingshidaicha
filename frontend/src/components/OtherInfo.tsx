@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { caseFactsSchema } from '../../../src/domain.ts';
-import { Button, fieldInputClass } from './base/index.tsx';
+import { validateCaseFacts } from '../lib/validate-facts.ts';
+import { Button } from './base/index.tsx';
 import { TextInput, TriSelect } from './FieldCard.tsx';
 import { RateField } from './FactsFold.tsx';
 import { methodNames } from '../lib/format.ts';
@@ -30,7 +30,7 @@ export default function OtherInfo({ facts, onChange }: { facts: CaseFacts; onCha
       <summary className="cursor-pointer text-sm text-ink-soft">完整数据编辑（含还款计划与特殊字段）</summary>
       <p className="mt-3 text-xs text-mute">金额和利率保留字符串，"0.12" 表示 12%。没有对应字段时保留 null 或 unknown。</p>
       <textarea aria-label="完整业务事实 JSON" spellCheck={false} className="mt-3 min-h-64 w-full rounded-md border border-line-strong bg-canvas p-3 font-mono text-xs" value={json} onChange={event => setJson(event.target.value)} />
-      <Button onClick={() => { try { const result = caseFactsSchema.safeParse(JSON.parse(json)); if (!result.success) throw new Error(result.error.issues[0]?.message ?? '字段不符合协议'); onChange(result.data); setError(''); } catch (caught) { setError('未应用：' + (caught as Error).message); } }}>应用完整数据</Button>
+      <Button onClick={() => { try { const result = validateCaseFacts(JSON.parse(json)); if (!result.success) { const first = result.error.issues[0]; throw new Error(first ? (first.path.length ? `${first.path.join('.')}：${first.message}` : first.message) : '字段不符合协议'); } onChange(result.data); setError(''); } catch (caught) { setError('未应用：' + (caught as Error).message); } }}>应用完整数据</Button>
       {error && <p role="alert" className="mt-3 text-sm text-ink-soft">{error}</p>}
     </details>
   </details>;

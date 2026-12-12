@@ -39,6 +39,15 @@ export function applyEvent(state: CaseState, event: ServerEvent): CaseState {
 }
 
 type FileInput = { file: File; role: 'disclosure' | 'contract' | 'schedule' | 'other' };
+
+/** 拖拽进来的文件在部分系统（尤其 Windows）没有 MIME，只能按后缀补齐，否则服务端会 415 拒收。 */
+const EXT_MIME: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+export function uploadMime(file: File): string {
+  if (file.type) return file.type;
+  // 只认最后一个点后的后缀：无点号的文件名（例如就叫 "pdf"）不能被当成 PDF。
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? '';
+  return EXT_MIME[ext] ?? 'application/octet-stream';
+}
 export class CaseClient {
   state = initialState();
   private listeners = new Set<(state: CaseState) => void>();
@@ -211,7 +220,7 @@ export class CaseClient {
         uploadActivity('started',`正在上传 ${file.name}（${documents.length+1}/${files.length}）`);
         let document_id = this.uploaded.get(file);
         if (!document_id) {
-          const uploaded = await this.http<{ document_id: string }>('/api/documents', { method: 'POST', body: file, headers: { 'Content-Type': file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream') }, signal: abort.signal });
+          const uploaded = await this.http<{ document_id: string }>('/api/documents', { method: 'POST', body: file, headers: { 'Content-Type': uploadMime(file) }, signal: abort.signal });
           if (!this.isCurrent(generation) || abort.signal.aborted) return;
           document_id = uploaded.document_id; this.uploaded.set(file, document_id);
         }

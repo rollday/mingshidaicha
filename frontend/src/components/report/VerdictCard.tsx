@@ -147,7 +147,7 @@ export function VerdictCard({ report }: { report: AuditReport }) {
             可以重算。披露数值可能对应其中另一种口径，请核对标注；这不是利率标错的认定。</p>
         ) : null}
 
-        <SummaryCard report={report} embedded />
+        <SummaryCard report={report} />
 
         {summary ? (
           <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">

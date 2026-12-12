@@ -1,7 +1,10 @@
-import { useEffect, useId, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useState } from 'react';
 import type { CaseState } from '../lib/case-client.ts';
+import { stageName } from '../lib/stages.ts';
 import { Tag } from './base/index.tsx';
-import ProcessPanel, { stageName } from './ProcessPanel.tsx';
+
+// 处理面板只在展开时才需要，等用户点开再加载。
+const ProcessPanel = lazy(() => import('./ProcessPanel.tsx'));
 
 export default function ProcessFold({
   state,
@@ -55,7 +58,7 @@ export default function ProcessFold({
         )}
       </div>
       <div id={bodyId} hidden={!open} className="animate-unfold px-4 pb-1 [&>section]:mb-0">
-        {open && <ProcessPanel state={state} onCancel={onCancel} hideCancel />}
+        {open && <Suspense fallback={<div className="my-2 h-16 animate-pulse rounded-md bg-canvas" />}><ProcessPanel state={state} onCancel={onCancel} hideCancel /></Suspense>}
       </div>
     </section>
   );

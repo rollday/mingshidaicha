@@ -10,7 +10,7 @@ pnpm dev          # 终端一：Node 后端，默认 18987
 pnpm dev:frontend # 终端二：Vite，默认 5173，代理 /api 和 /ws
 ```
 
-生产构建执行根目录 `pnpm build`。前端输出到 `public/ui`，由 Node 同源服务；构建完成后 `/` 为新界面，`/debug` 保留原联调页，`/dev/components` 为组件预览。未构建前端时，根路径仍可使用原联调页。
+生产构建执行根目录 `pnpm build`。前端输出到 `public/ui`，由 Node 同源服务；构建完成后 `/` 为新界面，`/debug` 保留原联调页。未构建前端时，根路径仍可使用原联调页。
 
 ```text
 src/pages/Upload.tsx            上传、样本、试算入口

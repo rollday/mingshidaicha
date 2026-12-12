@@ -4,19 +4,19 @@ import type { CaseState } from '../lib/case-client.ts';
 import { guessMaterialRole, type MaterialRole } from '../lib/upload-roles.ts';
 import { estimateDemoFee, formatDemoFee } from '../lib/demo-estimate.ts';
 import { describeRedaction, redactSensitive } from '../lib/redact-text.ts';
+import { stageShortName } from '../lib/stages.ts';
 import type { Mode, Sample } from '../types/audit.ts';
 
 // 打码弹窗只在用户点“涂抹隐私”时才加载，首屏包体不受影响。
 const ImageMaskModal = lazy(() => import('../components/ImageMaskModal.tsx'));
 
 type SelectedFile = { file: File; role: MaterialRole };
-const stageNames: Record<string, string> = { upload: '上传材料', parse_pdf: '读取 PDF 文本', read_images: '识别图片内容', extract_case: '抽取并对齐事实', prepare_review: '准备核对信息', calculate: '生成现金流并核算', check_rules: '对照检查项', write_report: '撰写报告' };
 
 export function LoadingSteps({ stage, onCancel }: { stage: string; onCancel: () => void }) {
-  return <div role="status" aria-live="polite" className="flex flex-col gap-5 py-6"><p className="text-lg font-medium">{stageNames[stage] ?? '正在处理材料'}…</p><p className="text-sm text-mute">处理记录与已完成的结果会持续显示在上方。</p><Button onClick={onCancel} className="self-start">取消本次任务</Button></div>;
+  return <div role="status" aria-live="polite" className="flex flex-col gap-5 py-6"><p className="text-lg font-medium">{stageShortName(stage)}…</p><p className="text-sm text-mute">处理记录与已完成的结果会持续显示在上方。</p><Button onClick={onCancel} className="self-start">取消本次任务</Button></div>;
 }
 
-export function UploadDropzone({ onFiles, disabled }: { onFiles: (files: File[]) => void; disabled: boolean }) {
+function UploadDropzone({ onFiles, disabled }: { onFiles: (files: File[]) => void; disabled: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   return <div className="relative flex flex-col items-stretch gap-4 rounded-lg border-[1.5px] border-dashed border-line-strong bg-canvas px-[22px] py-5 text-left" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!disabled) onFiles([...event.dataTransfer.files]); }}>
     <span aria-hidden="true" className="pointer-events-none absolute left-2 top-2 size-4 rounded-tl-sm border-l border-t border-blue/30" />
@@ -33,11 +33,11 @@ export function UploadDropzone({ onFiles, disabled }: { onFiles: (files: File[])
   </div>;
 }
 
-export function SampleList({ samples, onPick, disabled }: { samples: Sample[]; onPick: (sample: Sample) => void; disabled: boolean }) {
+function SampleList({ samples, onPick, disabled }: { samples: Sample[]; onPick: (sample: Sample) => void; disabled: boolean }) {
   return <div className="grid gap-3">{samples.map(sample => <Button key={sample.id} variant="sample" disabled={disabled} onClick={() => onPick(sample)} className="relative pr-9"><span className="text-xs text-mute">{sample.id} · 模拟材料</span><span className="text-base font-medium">{sample.name}</span><span className="text-2xs text-mute">{sample.description}</span><svg className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-mute" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h9m0 0-3-3m3 3-3 3" stroke="currentColor" strokeWidth="1.3" /></svg></Button>)}</div>;
 }
 
-export function FeeSliderCard({ disabled = false }: { disabled?: boolean }) {
+function FeeSliderCard({ disabled = false }: { disabled?: boolean }) {
   const [fee, setFee] = useState('50');
   const estimate = estimateDemoFee(Number(fee));
   // 纯前端即时试算：拖动滑块就地重算，不再发起一次完整核查任务。
@@ -72,7 +72,7 @@ const flowSteps = [
   },
 ] as const;
 
-export function FlowBand() {
+function FlowBand() {
   return <section aria-label="使用流程" className="grid grid-cols-1 min-[900px]:grid-cols-3">{flowSteps.map((step, index) => <div key={step.title} className={['relative flex flex-row items-start gap-3 px-1 py-4 min-[900px]:flex-col min-[900px]:items-center min-[900px]:px-5 min-[900px]:py-5 min-[900px]:text-center', index > 0 ? 'border-t border-line min-[900px]:border-t-0 min-[900px]:border-l' : ''].filter(Boolean).join(' ')}>
     <span className={`flex size-10 shrink-0 items-center justify-center rounded-md border ${flowTone[step.tone]}`}>{step.icon}</span>
     <div className="flex min-w-0 flex-1 flex-col items-start min-[900px]:flex-none min-[900px]:items-center"><span className="hidden text-xs tracking-[.15em] text-mute min-[900px]:block">STEP 0{index + 1}</span><h3 className="m-0 text-base font-semibold leading-snug">{step.title}</h3><p className="m-0 max-w-56 text-xs leading-relaxed text-mute">{step.description}</p></div>
@@ -89,7 +89,7 @@ const faqs = [
   ['已经签了合同还能用吗？', '可以。已经签了的合同，正适合拿来对比「表面上写着多少」和「实际总共要付多少」之间差了多少。不过要注意，实际扣了多少钱、有没有逾期记录，这些都得看你的真实账单，光看合同是查不出来的——这一点报告里也会专门写明。'],
 ] as const;
 
-export function Faq() {
+function Faq() {
   return <section aria-labelledby="faq-title" className="mt-10 max-w-[680px]"><Card><h2 id="faq-title" className="flex items-center gap-3 font-serif text-lg font-bold"><span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface font-sans text-sm font-semibold text-blue">?</span>常见问题</h2><div className="mt-4">{faqs.map(([question, answer], index) => <details key={question} className={`group border-t border-line ${index === faqs.length - 1 ? 'border-b' : ''}`}><summary className="flex cursor-pointer list-none items-center gap-3 py-3.5 text-sm font-medium [&::-webkit-details-marker]:hidden"><span className="w-5 shrink-0 text-xs text-mute num">{String(index + 1).padStart(2, '0')}</span><span className="flex-1">{question}</span><span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-line text-mute transition-transform duration-300 group-open:rotate-180"><svg className="size-3" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" stroke="currentColor" strokeWidth="1.4" /></svg></span></summary><p className="mb-4 pl-8 text-sm text-ink-soft">{answer}</p></details>)}</div></Card></section>;
 }
 

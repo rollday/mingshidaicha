@@ -1,5 +1,26 @@
 <!doctype html>
-<html lang="zh-CN">
-  <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#F4F6F3"><link rel="icon" href="data:,"><title>明示贷查 · 看清一笔借款</title></head>
-  <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
+<html lang="zh-CN" style="background:#F4F6F3;color:#25322B">
+  <head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#F4F6F3"><link rel="icon" href="data:,"><title>明示贷查 · 看清一笔借款</title>
+  </head>
+  <!-- 首屏骨架只用行内 style 属性：服务端 CSP 是 style-src 'self'; style-src-attr 'unsafe-inline'，
+       写 <style> 块会被整段拦掉。React 挂载后 #root 内容被替换。 -->
+  <body style="margin:0;background:#F4F6F3;font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased">
+    <div id="root">
+      <div id="boot" role="status" aria-live="polite" style="max-width:860px;margin:0 auto;padding:28px 20px 48px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:18px;border-bottom:1px solid #E1E6DE">
+          <div style="font-size:18px;font-weight:600">明示贷查<div style="margin-top:3px;font-size:12px;font-weight:400;color:#7A857E">核对一笔借款的真实成本</div></div>
+          <div style="display:flex;gap:10px;font-size:12px;color:#9AA49D"><b style="color:#25322B;font-weight:500">上传材料</b><span>确认信息</span><span>核对报告</span></div>
+        </div>
+        <div style="margin-top:26px;padding:24px;border:1px solid #E1E6DE;border-radius:12px;background:#FBFCFA">
+          <div style="height:20px;width:62%;border-radius:6px;background:#EAEFE8"></div>
+          <div style="margin-top:10px;height:12px;width:38%;border-radius:6px;background:#EAEFE8"></div>
+          <div style="margin-top:10px;height:112px;border:1.5px dashed #D7DFD3;border-radius:10px"></div>
+          <p style="margin:18px 0 0;font-size:12px;color:#8A948D">正在打开页面，马上就好…</p>
+        </div>
+      </div>
+    </div>
+    <noscript>这个页面需要开启 JavaScript 才能核对材料。</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

@@ -7,6 +7,7 @@ import type { AuditReport } from '../../types/audit.ts';
 import { Button } from '../base/index.tsx';
 import { decimal, percent } from '../../lib/format.ts';
 import { buildLetter, feeSavingEstimate, savingMethodLabel, type LetterKind } from '../../lib/letter-template.ts';
+import { copyToClipboard } from '../../lib/clipboard.ts';
 
 export function ActionTools({ report }: { report: AuditReport }) {
   const [kind, setKind] = useState<LetterKind>('verify');
@@ -15,24 +16,7 @@ export function ActionTools({ report }: { report: AuditReport }) {
   const letter = buildLetter(report, kind);
 
   const copy = async () => {
-    // 先试异步剪贴板；被权限拦下时再退到 execCommand，只有真的成功才说成功。
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(letter);
-        setCopied('已复制，可直接粘贴到机构客服、邮箱或投诉平台。');
-        return;
-      }
-    } catch { /* 落到下面的兜底路径 */ }
-    const area = document.createElement('textarea');
-    area.value = letter;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.append(area);
-    area.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch { ok = false; }
-    area.remove();
+    const ok = await copyToClipboard(letter);
     setCopied(ok ? '已复制，可直接粘贴到机构客服、邮箱或投诉平台。' : '浏览器不允许自动复制，请在文本框里全选后复制。');
   };
 

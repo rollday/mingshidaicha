@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CaseState } from '../lib/case-client.ts';
-import { methodNames, money, percent } from '../lib/format.ts';
+import { money, percent } from '../lib/format.ts';
+import { stageName } from '../lib/stages.ts';
 import { comparisonMethodLabel } from '../../../shared/apr-comparison.ts';
 import { errorCopy } from '../lib/error-copy.ts';
 import type {
@@ -48,25 +49,6 @@ function displayTime(value: string | null | undefined): string | null {
 
 function excerpt(value: string, limit = 600): string {
   return value.length > limit ? `${value.slice(0, limit)}…` : value;
-}
-
-export function stageName(stage: string): string {
-  const names: Record<string, string> = {
-    upload: '正在上传材料',
-    parse_pdf: '正在读取 PDF',
-    read_images: '正在读取页面图像',
-    extract_case: '正在提取材料信息',
-    prepare_review: '正在准备信息核对',
-    calculate: '正在计算借款成本',
-    check_rules: '正在检查规则',
-    write_report: '正在整理报告',
-    search_sources: '正在检索公开来源',
-    search_license: '正在检索许可与机构信息',
-    search_registry: '正在检索企业登记信息',
-    search_penalty: '正在检索监管处罚信息',
-    read_official_source: '正在读取公开来源',
-  };
-  return names[stage] ?? stage;
 }
 
 function AnalysisSummary({

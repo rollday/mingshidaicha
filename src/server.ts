@@ -107,9 +107,9 @@ export async function createBackend(settings: Config = config) {
       if (closing) throw new AppError('SHUTTING_DOWN', '服务正在停止。', 503);
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
-      if ((req.method === 'GET' || req.method === 'HEAD') && (['/', '/debug', '/dev/components', '/app.js', '/app.css'].includes(pathname) || /^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png|woff2)$/.test(pathname))) {
+      if ((req.method === 'GET' || req.method === 'HEAD') && (['/', '/debug', '/app.js', '/app.css'].includes(pathname) || /^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png|woff2)$/.test(pathname))) {
         let file: string;
-        if (pathname === '/' || pathname === '/dev/components') file = 'ui/index.html';
+        if (pathname === '/') file = 'ui/index.html';
         else if (pathname === '/debug') file = 'index.html';
         else file = pathname.startsWith('/assets/') ? 'ui' + pathname : pathname.slice(1);
         try { await serveStatic(req, res, pathname, resolve('public', file)); }

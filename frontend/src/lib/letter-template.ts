@@ -7,7 +7,7 @@ import type { AuditReport } from '../types/audit.ts';
 import { decimal, percent } from './format.ts';
 import { dedupeEvidence } from './report-display.ts';
 import { ruleListGroups } from '../../../shared/rule-policy.ts';
-import { comparisonMethodLabel } from '../../../shared/apr-comparison.ts';
+import { APR_METHOD_NAMES, comparisonMethodLabel } from '../../../shared/apr-comparison.ts';
 import { formatPageRanges } from '../../../shared/page-ranges.ts';
 
 export type LetterKind = 'verify' | 'complaint';
@@ -34,9 +34,9 @@ export type FeeSaving = {
   fee_names: string[];
 };
 
-/** 费用对照测算的年化口径名，跟后端 returned method 对齐。 */
+/** 费用对照测算的年化口径名，跟后端 returned method 对齐；调用方还会拼一个“口径”后缀，故 unknown 退成“年化”。 */
 export function savingMethodLabel(method: string): string {
-  return { nominal: '名义年化', effective: '复利年化', simple: '单利年化', xirr: '按实际日期年化' }[method] ?? '年化';
+  return method === 'unknown' ? '年化' : (APR_METHOD_NAMES[method] ?? '年化');
 }
 
 /**

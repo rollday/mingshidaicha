@@ -1,3 +1,5 @@
+import { APR_METHOD_NAMES } from '../../../shared/apr-comparison.ts';
+
 /** Money and rates never pass through Number, including during display rounding. */
 export function decimal(value: string | null | undefined, places = 2, shift = 0): string {
   if (value === null || value === undefined || !/^-?\d+(?:\.\d+)?$/.test(value)) return '—';
@@ -70,7 +72,7 @@ export function decimalSum(values: readonly (string | null | undefined)[]): stri
   return total;
 }
 export const triState = (value: boolean | null | undefined) => value === true ? '是' : value === false ? '否' : '待确认';
-export const methodNames: Record<string, string> = { nominal: '名义年化', effective: '复利年化', simple: '单利年化', xirr: '按实际日期年化', unknown: '口径待确认' };
+export const methodNames = APR_METHOD_NAMES;
 export function shiftDecimal(value: string, shift: number): string {
   const [whole = '0', fraction = ''] = value.split('.');
   const places = fraction.length - shift;

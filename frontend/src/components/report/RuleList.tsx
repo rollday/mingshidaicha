@@ -3,6 +3,7 @@ import type { AuditReport, RuleResult } from '../../types/audit.ts';
 import { rulePresentation, ruleListGroups } from '../../../../shared/rule-policy.ts';
 import { moneyPlain, percent } from '../../lib/format.ts';
 import { undisclosedSeparateFees } from '../../lib/report-display.ts';
+import { copyToClipboard } from '../../lib/clipboard.ts';
 import { AccordionCard, Button, Card, Tag, type Tone } from '../base/index.tsx';
 import { resolveRuleHash, ruleAnchorId } from './rule-navigation.ts';
 
@@ -318,17 +319,8 @@ function useCopyFeedback() {
   const [states, setStates] = useState<Record<string, CopyState>>({});
 
   const copyText = async (key: string, text: string) => {
-    let copied = false;
-    if (navigator.clipboard && window.isSecureContext) {
-      try {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      } catch {
-        // Fall through to the legacy copy path, then to manual selection.
-      }
-    }
+    const copied = await copyToClipboard(text);
 
-    if (!copied) copied = fallbackCopy(text);
     if (copied) {
       setStates((current) => ({ ...current, [key]: 'copied' }));
       window.setTimeout(() => setStates((current) => current[key] === 'copied' ? { ...current, [key]: undefined } : current), 1500);
@@ -340,25 +332,6 @@ function useCopyFeedback() {
   };
 
   return { targets, states, copyText };
-}
-
-function fallbackCopy(text: string): boolean {
-  let textarea: HTMLTextAreaElement | null = null;
-  try {
-    textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.top = '0';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    return document.execCommand('copy');
-  } catch {
-    return false;
-  } finally {
-    textarea?.remove();
-  }
 }
 
 function selectText(target: HTMLParagraphElement | null | undefined): void {

@@ -43,7 +43,7 @@ export function Tag({
 /* ────────────────────────────── Card ───────────────────────────── */
 
 type Padding = "none" | "md" | "lg" | "wide";
-type CardVariant = "default" | "accordion" | "dropzone";
+type CardVariant = "default" | "accordion";
 
 const PAD: Record<Padding, string> = {
   none: "",
@@ -67,7 +67,6 @@ export function Card({
   variant = "default",
   inset = false,
   tone = "neutral",
-  overflowX = false,
   className = "",
   children,
   ...rest
@@ -77,7 +76,6 @@ export function Card({
   variant?: CardVariant;
   inset?: boolean;
   tone?: Tone;
-  overflowX?: boolean;
   className?: string;
   children: ReactNode;
 } & ComponentPropsWithoutRef<"div">) {
@@ -92,13 +90,11 @@ export function Card({
   const base =
     variant === "accordion"
       ? "bg-surface border border-line rounded-lg overflow-hidden"
-      : variant === "dropzone"
-        ? "rounded-lg border-[1.5px] border-dashed border-line-strong bg-canvas px-6 py-9"
-        : `bg-surface border border-line rounded-lg ${PAD[padding]}`;
+      : `bg-surface border border-line rounded-lg ${PAD[padding]}`;
 
   return (
     <As
-      className={`box-border ${base} ${overflowX ? "overflow-x-auto" : ""} ${className}`}
+      className={`box-border ${base} ${className}`}
       {...rest}
     >
       {children}
@@ -152,7 +148,7 @@ export function AccordionCard({
 
 /* ───────────────────────────── Button ──────────────────────────── */
 
-export type ButtonVariant = "primary" | "secondary" | "sample" | "chip" | "seg" | "text";
+type ButtonVariant = "primary" | "secondary" | "sample" | "chip" | "seg" | "text";
 
 const BTN: Record<ButtonVariant, string> = {
   primary: "min-h-12 px-7 rounded-md bg-ink text-surface text-base font-medium hover:bg-ink-soft",
@@ -183,7 +179,6 @@ const BTN_DISABLED: Record<ButtonVariant, string> = {
 
 export function Button({
   variant = "secondary",
-  block = false,
   loading = false,
   pressed,
   disabled = false,
@@ -192,7 +187,6 @@ export function Button({
   ...rest
 }: {
   variant?: ButtonVariant;
-  block?: boolean;
   loading?: boolean;
   pressed?: boolean;
   disabled?: boolean;
@@ -225,7 +219,6 @@ export function Button({
             ? pressedClass
             : BTN[variant],
         off ? "cursor-not-allowed" : active,
-        block ? "w-full" : "",
         className,
       ]
         .filter(Boolean)
@@ -315,61 +308,16 @@ export type Column = { key: string; label: string; align?: "left" | "right" };
 type PlainRow = Record<string, ReactNode>;
 
 export function Table({
-  variant = "plain",
   label,
   columns = [],
   rows = [],
   className = "",
 }: {
-  variant?: "plain" | "kv" | "findings" | "source";
   label?: string;
   columns?: Column[];
   rows?: PlainRow[];
   className?: string;
 }) {
-  if (variant === "kv") {
-    return (
-      <dl className={`grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-base num ${className}`}>
-        {rows.map((r, i) => (
-          <div key={i} className="contents">
-            <dt className="text-mute">{r.label}</dt>
-            <dd className="text-right font-medium">{r.value}</dd>
-          </div>
-        ))}
-      </dl>
-    );
-  }
-
-  if (variant === "findings") {
-    return (
-      <div className={`text-sm ${className}`} aria-label={label}>
-        {rows.map((r, i) => (
-          <div key={i} className="grid grid-cols-[26_1fr_auto] items-start gap-x-4 gap-y-1 border-t border-line py-3">
-            <button type="button" className="text-left text-mute underline-offset-2 hover:underline">
-              {r.source}
-            </button>
-            <span className="text-ink">{r.result}</span>
-            <Tag tone={(r.tone as Tone) ?? "neutral"}>{r.status}</Tag>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (variant === "source") {
-    return (
-      <div className={`overflow-hidden rounded-md border border-line text-sm ${className}`}>
-        <div className="bg-canvas px-4 py-3 font-medium">{label}</div>
-        {rows.map((r, i) => (
-          <div key={i} className="flex justify-between gap-3 border-t border-line px-4 py-3">
-            <span className={r.muted ? "text-mute" : "text-ink"}>{r.label}</span>
-            <span className={r.muted ? "text-mute" : "text-ink"}>{r.value}</span>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
   return (
     <table className={`w-full border-collapse text-sm ${className}`} aria-label={label}>
       <thead>
@@ -402,5 +350,3 @@ export function Table({
     </table>
   );
 }
-
-export type { Padding, CardVariant };

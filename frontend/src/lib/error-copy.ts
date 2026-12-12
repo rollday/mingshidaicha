@@ -32,7 +32,7 @@ const copies: Record<string, (error: ApiError) => ErrorCopy> = {
       body: `${count}${cap}请上传可选中文字的 PDF，或先对扫描件做文字识别再上传。也可以选择手工填写。`,
     };
   },
-  DOCUMENT_LIMIT: () => ({ title: '材料份数超了', body: '每个会话最多上传 5 份 PDF、10 张图片。可以移除不需要的材料，或重新开始一次核查。' }),
+  DOCUMENT_LIMIT: () => ({ title: '材料份数超了', body: 'PDF 最多 5 份、图片最多 10 张。把同一份文件的多页合成一个 PDF，或者先删掉不打算核对的那份，再提交。' }),
   FILE_TOO_LARGE: () => ({ title: '文件太大', body: '单份材料不能超过 10MB。可以压缩 PDF，或者只截取需要核对的那几页。' }),
   UNSUPPORTED_MEDIA: () => ({ title: '这个格式读不了', body: '只支持 PDF、PNG、JPG。材料是 WORD 或表格导出的话，先导成 PDF 再上传。' }),
   INVALID_PDF: () => ({ title: '这份 PDF 打不开', body: '文件内容不像有效的 PDF，可能已损坏或只是改了后缀名。请用原始文件重新导出一次。' }),
