@@ -131,6 +131,13 @@ test('layout-only quote matching restores source text and never changes a number
   assert.equal(locateQuote('实际到账10000元。', '实际到账10000元，另收费。'), null);
 });
 
+test('quote matching tolerates half-width punctuation but still returns the full-width source', () => {
+  const source = '借款本金：10,000元（共12期），年化12%';
+  // 模型常把全角标点写成半角：能配上，但必须还原成原文的标点。
+  assert.equal(locateQuote(source, '借款本金:10,000元(共12期),年化12%'), source);
+  assert.equal(locateQuote(source, '借款本金:10,001元(共12期),年化12%'), null);
+});
+
 test('report accepts approved correction values directly and can also render correction placeholders', async () => {
   const model = new CaseModel({ ...config, apiKey: undefined });
   let calls = 0;

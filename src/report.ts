@@ -135,11 +135,33 @@ function tokens(input: ReportInput) {
     'calc.gap_pp': displayDecimal(calc?.comparison.gap_pp ?? null) + '个百分点',
   };
   for (const key of ['nominal_apr', 'effective_apr', 'simple_apr', 'xirr_apr'] as const) if (calc?.[key] !== null && calc?.[key] !== undefined) result[`calc.${key}`] = displayDecimal(calc[key], 2, 2) + '%';
-  if (input.calculation) for (const [key, value] of Object.entries(input.calculation.summary)) result[`summary.${key}`] = displayDecimal(value) + '元';
+  if (input.calculation) {
+    for (const [key, value] of Object.entries(input.calculation.summary)) result[`summary.${key}`] = displayDecimal(value) + '元';
+    // 容差、费用合计、笔数都是输入里已确定的数字：模型正常引用时不该被当成编造。
+    const tolerance = (input.calculation.input as { comparison_tolerance_pp?: string } | undefined)?.comparison_tolerance_pp ?? '0.5';
+    result['calc.tolerance_pp'] = displayDecimal(tolerance, 2) + '个百分点';
+    for (const [index, total] of (input.calculation.fee_totals ?? []).entries()) {
+      const position = input.facts.fees.findIndex(fee => fee.id === total.id);
+      if (position >= 0 && total.total !== null) result[`fees.${position}.total`] = displayDecimal(total.total) + '元';
+      result[`fee_totals.${index}.total`] = displayDecimal(total.total) + '元';
+    }
+  }
+  if (input.facts.loan.nominal_apr !== null) result['loan.nominal_apr'] = displayDecimal(input.facts.loan.nominal_apr, 2, 2) + '%';
+  const counts = summarizeRules(input.rules).counts;
+  result['counts.confirmed_issues'] = counts.confirmed_issues + '项';
+  result['counts.pending_checks'] = counts.pending_checks + '项';
+  result['counts.substantive_pending'] = input.rules.filter(rule => rule.status === 'insufficient_data' && pendingGroupOf(rule) === 'substantive').length + '项';
+  result['counts.missing_disclosure_doc'] = input.rules.filter(rule => rule.status === 'insufficient_data' && pendingGroupOf(rule) === 'missing_disclosure_doc').length + '项';
+  result['fees.count'] = input.facts.fees.length + '项';
   for (const [index, fee] of input.facts.fees.entries()) if (fee.amount !== null) result[`fees.${index}.amount`] = displayDecimal(fee.amount) + '元';
   for (const [index, correction] of input.corrections.entries()) for (const side of ['before', 'after'] as const) {
     const value = correction[side];
-    result[`corrections.${index}.${side}`] = value === null ? '待确认' : typeof value === 'boolean' ? value ? '是' : '否' : typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) && /amount|principal|disbursed|payment/.test(correction.field) ? displayDecimal(value) + '元' : String(value);
+    result[`corrections.${index}.${side}`] = value === null ? '待确认' : typeof value === 'boolean' ? value ? '是' : '否'
+      : typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)
+        ? /amount|principal|disbursed|payment/.test(correction.field) ? displayDecimal(value) + '元'
+          : /apr|rate/i.test(correction.field) ? displayDecimal(value, 2, 2) + '%'
+          : String(value)
+        : String(value);
   }
   return result;
 }

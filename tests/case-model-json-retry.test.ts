@@ -136,6 +136,57 @@ test('extract can still complete one successful structure repair', async () => {
   assert.equal(fixture.callCount(), 2);
 });
 
+test('transcribe accepts string page numbers and harmless extra fields without retrying', async () => {
+  const fixture = modelWith(() => responseStream(JSON.stringify({ pages: [{ page: '1', text: '借款 10000 元', confidence: 0.9 }] })));
+  const pages = await fixture.model.transcribe([{ page: 1, data: 'AAAA' }], new AbortController().signal, () => {});
+  assert.deepEqual(pages, [{ page: 1, text: '借款 10000 元' }]);
+  assert.equal(fixture.callCount(), 1);
+});
+
+test('transcribe spends one retry on a missing page and then succeeds', async () => {
+  const responses = [
+    JSON.stringify({ pages: [{ page: 1, text: '第一页' }] }),
+    JSON.stringify({ pages: [{ page: 1, text: '第一页' }, { page: 2, text: '第二页' }] }),
+  ];
+  const fixture = modelWith(call => responseStream(responses[call - 1]!));
+  const pages = await fixture.model.transcribe([{ page: 1, data: 'AAAA' }, { page: 2, data: 'BBBB' }], new AbortController().signal, () => {});
+  assert.deepEqual(pages.map(page => page.page), [1, 2]);
+  assert.equal(fixture.callCount(), 2);
+});
+
+test('transcribe reports VISION_INVALID when the retry still misses a page', async () => {
+  const fixture = modelWith(() => responseStream(JSON.stringify({ pages: [{ page: 1, text: '第一页' }] })));
+  await assert.rejects(fixture.model.transcribe([{ page: 1, data: 'AAAA' }, { page: 2, data: 'BBBB' }], new AbortController().signal, () => {}), { code: 'VISION_INVALID' });
+  assert.equal(fixture.callCount(), 2);
+});
+
+test('extraction and transcription send temperature 0 while reports stay on the model default', async () => {
+  const requests: any[] = [];
+  const model = new CaseModel({ apiKey: '', model: 'test-model', reasoningEffort: 'none' } as CaseModel['settings']);
+  model.client = { chat: { completions: { create: async (request: any) => {
+    requests.push(request);
+    const body = request.messages?.[0]?.content?.includes('文档图像转录器')
+      ? JSON.stringify({ pages: [{ page: 1, text: '借款 10000 元' }] })
+      : JSON.stringify({ facts: {}, evidence: [], questions: [], conflicts: [] });
+    return { controller: { abort() {} }, async *[Symbol.asyncIterator]() { yield { choices: [{ finish_reason: 'stop', delta: { content: body } }] }; } };
+  } } } } as unknown as NonNullable<CaseModel['client']>;
+  await model.extract([], undefined, new AbortController().signal, () => {});
+  await model.transcribe([{ page: 1, data: 'AAAA' }], new AbortController().signal, () => {});
+  await model.json('撰写报告', 'content', new AbortController().signal, () => {});
+  assert.equal(requests[0]?.temperature, 0);
+  assert.equal(requests[1]?.temperature, 0);
+  assert.equal(requests[2]?.temperature, undefined);
+
+  const thinking: any[] = [];
+  const slow = new CaseModel({ apiKey: '', model: 'test-model', reasoningEffort: 'high' } as CaseModel['settings']);
+  slow.client = { chat: { completions: { create: async (request: any) => {
+    thinking.push(request);
+    return { controller: { abort() {} }, async *[Symbol.asyncIterator]() { yield { choices: [{ finish_reason: 'stop', delta: { content: '{"ok":true}' } }] }; } };
+  } } } } as unknown as NonNullable<CaseModel['client']>;
+  await slow.json('system', 'content', new AbortController().signal, () => {}, undefined, undefined, { remaining: 0 }, undefined, 0);
+  assert.equal(thinking[0]?.temperature, undefined);
+});
+
 test('an unmatched quotation may be repaired once and still needs to match the source', async () => {
   const response = (quote: string) => JSON.stringify({
     facts: {}, questions: [], conflicts: [],

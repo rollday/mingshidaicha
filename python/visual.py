@@ -14,6 +14,9 @@ def prepare_visual(payload):
         raise PdfError('INVALID_PATH', 'An absolute internal document path is required')
     requested = payload.get('pages')
     limit = payload.get('max_pages', 4)
+    image_format = payload.get('format', 'png')
+    if image_format not in ('png', 'jpeg'):
+        raise PdfError('INVALID_FORMAT', 'Only png and jpeg rasters are supported')
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 8:
         raise PdfError('INVALID_PAGE_LIMIT', 'Vision supports at most eight pages')
     try:
@@ -41,11 +44,18 @@ def prepare_visual(payload):
                 raise PdfError('INVALID_IMAGE', 'The page has invalid dimensions')
             scale = min(2, 1600 / longest)
             pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-            encoded = pixmap.tobytes('png')
+            # JPEG 85 与 PNG 在文字识别上差别很小，体积通常是 1/2.6–1/6，
+            # 长扫描件因此更不容易撞上 8MB 上限；页面预览仍用 PNG 以保住原始像素。
+            if image_format == 'jpeg':
+                encoded = pixmap.tobytes('jpeg', jpg_quality=85)
+                mime = 'image/jpeg'
+            else:
+                encoded = pixmap.tobytes('png')
+                mime = 'image/png'
             total_bytes += len(encoded)
             if total_bytes > 8 * 1024 * 1024:
                 raise PdfError('VISION_TOO_LARGE', 'Rasterized material is too large')
-            images.append({'page': page_number, 'data': base64.b64encode(encoded).decode('ascii')})
+            images.append({'page': page_number, 'mime': mime, 'data': base64.b64encode(encoded).decode('ascii')})
         return {'images': images}
     finally:
         doc.close()

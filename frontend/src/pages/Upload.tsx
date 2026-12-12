@@ -12,8 +12,8 @@ const ImageMaskModal = lazy(() => import('../components/ImageMaskModal.tsx'));
 
 type SelectedFile = { file: File; role: MaterialRole };
 
-export function LoadingSteps({ stage, onCancel }: { stage: string; onCancel: () => void }) {
-  return <div role="status" aria-live="polite" className="flex flex-col gap-5 py-6"><p className="text-lg font-medium">{stageShortName(stage)}…</p><p className="text-sm text-mute">处理记录与已完成的结果会持续显示在上方。</p><Button onClick={onCancel} className="self-start">取消本次任务</Button></div>;
+export function LoadingSteps({ stage, detail, onCancel }: { stage: string; detail?: string; onCancel: () => void }) {
+  return <div role="status" aria-live="polite" className="flex flex-col gap-5 py-6"><p className="text-lg font-medium">{stageShortName(stage)}…</p>{detail ? <p className="text-sm text-ink-soft">{detail}</p> : <p className="text-sm text-mute">处理记录与已完成的结果会持续显示在上方。</p>}<Button onClick={onCancel} className="self-start">取消本次任务</Button></div>;
 }
 
 function UploadDropzone({ onFiles, disabled }: { onFiles: (files: File[]) => void; disabled: boolean }) {
@@ -108,7 +108,7 @@ export default function Upload({ state, mode, onStart, onManual, onCancel }: { s
   return <section className="animate-rise"><h1 className="font-serif text-display font-bold">{mode === 'student' ? '先看清这笔学生贷，再决定借不借。' : <>借一笔钱，<br className="sm:hidden" />先看清要还多少。</>}</h1><p className="mt-3 max-w-3xl text-base text-ink-soft">{mode === 'student' ? '校园贷、培训分期、互联网消费贷，规则不一样；先把本金、还款和额外费用摊开。' : '把明示表和合同放在一起，核对本金、还款与额外费用。'}</p><div className="mt-6 grid items-stretch gap-6 sm:grid-cols-3">
     <div className="flex min-w-0 flex-col gap-5 sm:col-span-2">
       <Card className="flex min-w-0 flex-1 flex-col gap-5">
-        {state.busy ? <LoadingSteps stage={state.stage} onCancel={onCancel} /> : <><UploadDropzone onFiles={addFiles} disabled={!ready} />
+        {state.busy ? <LoadingSteps stage={state.stage} detail={state.activities.at(-1)?.message} onCancel={onCancel} /> : <><UploadDropzone onFiles={addFiles} disabled={!ready} />
           {error && <p role="alert" className="text-sm text-ink-soft">{error}</p>}
           {files.map((item, index) => <div key={`${item.file.name}-${index}`} className="flex flex-wrap items-center gap-3 rounded-md border border-line p-3"><span className="min-w-0 flex-1 break-all text-sm">{item.file.name}</span><select className="min-h-10 rounded-md border border-line-strong bg-surface px-2 text-sm" title="先按文件名猜的类型，猜得不对可以改" aria-label={`${item.file.name}的材料类型`} value={item.role} onChange={event => setFiles(files.map((file, i) => i === index ? { ...file, role: event.target.value as MaterialRole } : file))}>{[['other', '材料类型待确认'], ['disclosure', '明示表'], ['contract', '借款合同'], ['schedule', '还款计划']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{!/\.pdf$/i.test(item.file.name) && !item.file.type.includes('pdf') && <Button variant="chip" onClick={() => setMasking(index)}>涂抹隐私</Button>}<Button variant="chip" onClick={() => setFiles(files.filter((_, i) => i !== index))}>移除</Button></div>)}
           {files.length > 0 && <p className="text-2xs text-mute">材料类型先按文件名猜，猜错了直接改下拉；图片可以先点“涂抹隐私”盖掉证件号。</p>}
