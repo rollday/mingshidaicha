@@ -40,12 +40,12 @@ export function evaluatedMethodNames(
   comparison?: AprComparison,
   rates?: { nominal_apr?: string | null; effective_apr?: string | null; simple_apr?: string | null; xirr_apr?: string | null },
 ): string[] {
-  const recorded = (comparison?.evaluated_methods ?? []).filter(key => key in conventionNames);
-  if (recorded.length) return recorded.map(key => conventionNames[key]!);
+  const recorded = (comparison?.evaluated_methods ?? []).filter(key => key in APR_METHOD_NAMES);
+  if (recorded.length) return recorded.map(key => APR_METHOD_NAMES[key]!);
   if (!rates) return [];
   return ([['nominal_apr', 'nominal'], ['effective_apr', 'effective'], ['simple_apr', 'simple'], ['xirr_apr', 'xirr']] as const)
     .filter(([key]) => rates[key] != null)
-    .map(([, method]) => conventionNames[method]!);
+    .map(([, method]) => APR_METHOD_NAMES[method]!);
 }
 
 /** 页面、PDF 与函件共用的一句口径说明：不把推定值写成确定值，也不漏掉单利这一端。 */
