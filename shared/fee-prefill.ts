@@ -26,8 +26,9 @@ const unsafeQuote = (text: string) => text.split(/[。；;\n]/).some(clause => {
   // 示意" tail, makes the quotation illustrative rather than contractual.
   return exampleMark.test(clause) && (/\d/.test(clause) || clause.trim().length <= 12);
 });
-// "未列入明示表 / 未计入明示的年化合计" 只描述披露口径，不否定现金流归属；禁止跨逗号匹配，避免吞掉真正的还款额否定。
-const disclosedCostNegation = /(?:不|未|尚未|并未|没有|并非|不是)[^,，。；;]{0,8}(?:列入|包含|包括|含|计入|纳入)(?:在)?(?:综合(?:融资|资金)?成本(?:明示表|年化(?:合计|率)?)?|明示表|明示(?:的)?(?:年化|综合(?:融资|资金)?成本)(?:合计|率)?|披露(?:的)?(?:年化|综合(?:融资|资金)?成本)(?:合计|率)?)/g;
+// 仅略过完整的披露否定短语。“未计入明示表中的每期还款额”仍是还款依据，
+// 否定词也不能越过“计入还款额”去匹配后面的“计入明示年化”。
+const disclosedCostNegation = /(?:不|未|尚未|并未|没有|并非|不是)(?:列入|包含|包括|含|计入|纳入)(?:在)?(?:综合(?:融资|资金)?成本(?:明示表|年化(?:合计|率)?)?|明示表|明示(?:的)?(?:年化|综合(?:融资|资金)?成本)(?:合计|率)?|披露(?:的)?(?:年化|综合(?:融资|资金)?成本)(?:合计|率)?)(?=[,，。；;、)）]|$)/g;
 // The browser calls this while fields are being edited, before schema parsing.
 function validNumbers(facts: CaseFacts): boolean {
   const money = (n: unknown) => n === null || (typeof n === 'string' && n.length <= 80 && /^\d+(?:\.\d+)?$/.test(n));
@@ -255,8 +256,8 @@ export function inferFeePrefills(facts: CaseFacts, evidence: Evidence[], conflic
     // Contingent-cost disclosure statements ("不含逾期罚息等或有成本") concern
     // other charges, not this confirmed normal fee's inclusion; they must not
     // veto its verified bindings.
-    const ignoredFields = new Set([prefix + '.contingent', prefix + '.in_disclosure', prefix + '.included_in_disclosed_cost']);
-    const relevant = evidence.filter(e => (path(e.field).startsWith(prefix + '.') && !ignoredFields.has(path(e.field))) ||
+    // Disclosure evidence may also describe repayment. Keep the quote for conflict checks.
+    const relevant = evidence.filter(e => (path(e.field).startsWith(prefix + '.') && path(e.field) !== prefix + '.contingent') ||
       (loanFields.includes(path(e.field)) && clean(e.quote).includes(name)));
     if (!relevant.length || relevant.some(e => unsafeQuote(clean(e.quote)))) continue;
     const positive: { e: Evidence; amounts: string[] }[] = [], negative: Evidence[] = [];

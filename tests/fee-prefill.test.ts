@@ -309,6 +309,28 @@ test('the S2 clause "每期在上述X元还本息之外另向平台支付" prefi
   assert.equal(result[0]?.treatment, 'separate_charge');
 });
 
+test('mixed disclosure and repayment statements keep conflicting fees unconfirmed', () => {
+  const facts = caseFactsSchema.parse({
+    loan: { principal: '10000', disbursed: '10000', term_periods: 12, periods_per_year: 12,
+      repay_method: 'equal_installment', period_payment: '938.49', nominal_apr: '0.12' },
+    fees: [{ id: 's2', name: '服务费', amount: '50', timing: 'per_period', contingent: false }],
+  });
+  const included = '每期还款总额938.49元（含每期服务费50元）。';
+  for (const quote of [
+    '服务费未计入每期还款额，也未列入明示表。',
+    '该服务费未计入明示表中的每期还款总额。',
+    '服务费不计入还款额也不计入明示年化。',
+  ]) {
+    for (const field of ['in_disclosure', 'included_in_disclosed_cost']) {
+      assert.deepEqual(inferFeePrefills(facts, [
+        evidence('fees[0].amount', included),
+        evidence(`fees[0].${field}`, quote),
+      ], []), [], field + ': ' + quote);
+    }
+    assert.deepEqual(inferFeePrefills(facts, [evidence('fees[0].amount', included + quote)], []), [], quote);
+  }
+});
+
 test('disclosure-only negations never veto verified cashflow prefills while real cashflow negations still block', () => {
   const facts = caseFactsSchema.parse({
     loan: { principal: '10000', disbursed: '10000', term_periods: 12, periods_per_year: 12,
